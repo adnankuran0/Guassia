@@ -2,7 +2,6 @@ project "Guassia"
    kind "ConsoleApp"
    language "C++"
    cppdialect "C++20"
-   targetdir "Binaries/%{cfg.buildcfg}"
    staticruntime "off"
 
    files { "Source/**.h", "Source/**.cpp" }
@@ -10,13 +9,29 @@ project "Guassia"
     includedirs
     {
         "Source",
-        "../Vendor/GLFW/include"
+        "../Vendor/GLFW/include",
+        "../Vendor/nvrhi/include",
+        "%{os.getenv('VULKAN_SDK')}/Include"
+    }
+
+    libdirs
+    {
+        "%{os.getenv('VULKAN_SDK')}/Lib"
     }
 
     links
     {
         "GLFW",
-        "opengl32.lib"
+        "NVRHI",
+        "vulkan-1.lib"
+    }
+
+    defines
+    {
+        "NVRHI_HAS_VULKAN",
+        "VK_USE_PLATFORM_WIN32_KHR",
+        "VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1",
+        "NOMINMAX"
     }
 
    targetdir ("../Binaries/" .. OutputDir .. "/%{prj.name}")
