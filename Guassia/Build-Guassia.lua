@@ -7,10 +7,17 @@ project "Guassia"
 
    files { "Source/**.h", "Source/**.cpp" }
 
-   includedirs
-   {
-      "Source"
-   }
+    includedirs
+    {
+        "Source",
+        "../Vendor/GLFW/include"
+    }
+
+    links
+    {
+        "GLFW",
+        "opengl32.lib"
+    }
 
    targetdir ("../Binaries/" .. OutputDir .. "/%{prj.name}")
    objdir ("../Binaries/Intermediates/" .. OutputDir .. "/%{prj.name}")

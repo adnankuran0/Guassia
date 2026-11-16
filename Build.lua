@@ -10,4 +10,8 @@ workspace "Guassia"
 
 OutputDir = "%{cfg.system}-%{cfg.architecture}/%{cfg.buildcfg}"
 
+group "Dependencies"
+    include "Vendor/GLFW/Build-GLFW.lua"
+group ""
+
 include "Guassia/Build-Guassia.lua"
