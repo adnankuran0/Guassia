@@ -20,6 +20,7 @@ int main()
         return -1;
     }
 
+
     // init dynamic dispatcher
     vk::detail::DynamicLoader dl;
     auto vkGetInstanceProcAddr = dl.getProcAddress<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");
@@ -34,6 +35,15 @@ int main()
     vk::Instance instance = vk::createInstance(instanceInfo);
     VULKAN_HPP_DEFAULT_DISPATCHER.init(instance);
 
+    vk::SurfaceKHR surface;
+    VkSurfaceKHR rawSurface;
+    if (glfwCreateWindowSurface(instance, window, nullptr, &rawSurface) != VK_SUCCESS)
+    {
+        std::cout << "Failed to create surface!\n";
+        return -1;
+    }
+    surface = rawSurface;
+
     // Choose physical device
     auto physicalDevices = instance.enumeratePhysicalDevices();
     if (physicalDevices.empty())
@@ -45,15 +55,23 @@ int main()
     std::cout << "GPU: " << physicalDevice.getProperties().deviceName << std::endl;
 
     // Find graphics queue family
-    uint32_t graphicsQueueFamily = 0;
+    uint32_t graphicsQueueFamily = UINT32_MAX;
     auto queueFamilies = physicalDevice.getQueueFamilyProperties();
     for (uint32_t i = 0; i < queueFamilies.size(); ++i)
     {
-        if (queueFamilies[i].queueFlags & vk::QueueFlagBits::eGraphics)
+        bool graphicsSupport = (queueFamilies[i].queueFlags & vk::QueueFlagBits::eGraphics) == vk::QueueFlagBits::eGraphics;
+        bool presentSupport = physicalDevice.getSurfaceSupportKHR(i, surface);
+
+        if (graphicsSupport && presentSupport)
         {
             graphicsQueueFamily = i;
             break;
         }
+    }
+    if (graphicsQueueFamily == UINT32_MAX)
+    {
+        std::cout << "No suitable graphics queue!\n";
+        return -1;
     }
 
     // Create logical device
@@ -79,13 +97,104 @@ int main()
 
     nvrhi::DeviceHandle nvrhiDevice = nvrhi::vulkan::createDevice(nvrhiDesc);
 
-    if (nvrhiDevice)
-    {
-        nvrhi::BufferDesc desc = nvrhi::BufferDesc().setByteSize(1024).setIsVertexBuffer(true);
-        nvrhiDevice->createBuffer(desc);
+    // Get surface capabilities for swapchain creation
 
-        std::cout << "NVRHI is working!" << std::endl;
+    auto surfaceCapabilities = physicalDevice.getSurfaceCapabilitiesKHR(surface);
+    auto surfaceFormats = physicalDevice.getSurfaceFormatsKHR(surface);
+    auto presentModes = physicalDevice.getSurfacePresentModesKHR(surface);
+
+    if (surfaceFormats.empty() || presentModes.empty())
+    {
+        std::cout << "Surface formats or present modes are empty!\n";
+        return -1;
     }
+
+    // Choose surface format
+    vk::SurfaceFormatKHR surfaceFormat = surfaceFormats[0];
+    for (const auto& format : surfaceFormats)
+    {
+        if (format.format == vk::Format::eB8G8R8A8Unorm && format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear)
+        {
+            surfaceFormat = format;
+            break;
+        }
+    }
+
+    vk::PresentModeKHR presentMode = vk::PresentModeKHR::eFifo;
+
+    int width, height;
+    glfwGetFramebufferSize(window, &width, &height);
+    // Wait until get a valid framebuffer size
+    while (width == 0 || height == 0)
+    {
+        glfwWaitEvents();
+        glfwGetFramebufferSize(window, &width, &height);
+    }
+
+    // Choose extent
+    vk::Extent2D extent;
+
+    if (surfaceCapabilities.currentExtent.width != UINT32_MAX)
+    {
+        extent = surfaceCapabilities.currentExtent;
+    }
+    else
+    {
+        extent.width = std::clamp(
+            static_cast<uint32_t>(width),
+            surfaceCapabilities.minImageExtent.width,
+            surfaceCapabilities.maxImageExtent.width
+        );
+
+        extent.height = std::clamp(
+            static_cast<uint32_t>(height),
+            surfaceCapabilities.minImageExtent.height,
+            surfaceCapabilities.maxImageExtent.height
+        );
+    }
+
+    // Choose image count
+    uint32_t imageCount = surfaceCapabilities.minImageCount + 1; // target triple buffering
+    if (surfaceCapabilities.maxImageCount > 0 &&
+        imageCount > surfaceCapabilities.maxImageCount)
+    {
+        imageCount = surfaceCapabilities.maxImageCount;
+    }
+
+    // Validate image usage
+    if (!(surfaceCapabilities.supportedUsageFlags &
+        vk::ImageUsageFlagBits::eColorAttachment))
+    {
+        std::cerr << "Color attachment usage is not supported!\n";
+        return -1;
+    }
+
+    // Create swapchain
+    vk::SwapchainCreateInfoKHR swapchainInfo{};
+
+    swapchainInfo.surface = surface;
+    swapchainInfo.minImageCount = imageCount;
+    swapchainInfo.imageFormat = surfaceFormat.format;
+    swapchainInfo.imageColorSpace = surfaceFormat.colorSpace;
+    swapchainInfo.imageExtent = extent;
+    swapchainInfo.imageArrayLayers = 1;
+
+    swapchainInfo.imageUsage = vk::ImageUsageFlagBits::eColorAttachment;
+    swapchainInfo.imageSharingMode = vk::SharingMode::eExclusive;
+
+    swapchainInfo.preTransform = surfaceCapabilities.currentTransform;
+
+    swapchainInfo.presentMode = presentMode;
+    swapchainInfo.clipped = VK_TRUE;
+
+    vk::SwapchainKHR swapchain = device.createSwapchainKHR(swapchainInfo);
+
+    std::vector<vk::Image> swapchainImages =
+        device.getSwapchainImagesKHR(swapchain);
+
+    std::cout << "Image count: " << swapchainImages.size() << "\n";
+    std::cout << "Resolution: " << extent.width << "x" << extent.height << "\n";
+    std::cout << "Swapchain created successfully!\n";
 
     while (!glfwWindowShouldClose(window))
     {
@@ -93,10 +202,16 @@ int main()
     }
 
     // Cleanup
+    device.waitIdle();
+
     nvrhiDevice = nullptr;
+
+    device.destroySwapchainKHR(swapchain);
+    instance.destroySurfaceKHR(surface);
+
     device.destroy();
     instance.destroy();
+
     glfwDestroyWindow(window);
     glfwTerminate();
-    return 0;
 }
