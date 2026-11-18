@@ -98,16 +98,8 @@ int main()
     nvrhi::DeviceHandle nvrhiDevice = nvrhi::vulkan::createDevice(nvrhiDesc);
 
     // Get surface capabilities for swapchain creation
-
     auto surfaceCapabilities = physicalDevice.getSurfaceCapabilitiesKHR(surface);
     auto surfaceFormats = physicalDevice.getSurfaceFormatsKHR(surface);
-    auto presentModes = physicalDevice.getSurfacePresentModesKHR(surface);
-
-    if (surfaceFormats.empty() || presentModes.empty())
-    {
-        std::cout << "Surface formats or present modes are empty!\n";
-        return -1;
-    }
 
     // Choose surface format
     vk::SurfaceFormatKHR surfaceFormat = surfaceFormats[0];
@@ -171,30 +163,42 @@ int main()
 
     // Create swapchain
     vk::SwapchainCreateInfoKHR swapchainInfo{};
-
     swapchainInfo.surface = surface;
     swapchainInfo.minImageCount = imageCount;
     swapchainInfo.imageFormat = surfaceFormat.format;
     swapchainInfo.imageColorSpace = surfaceFormat.colorSpace;
     swapchainInfo.imageExtent = extent;
     swapchainInfo.imageArrayLayers = 1;
-
     swapchainInfo.imageUsage = vk::ImageUsageFlagBits::eColorAttachment;
-    swapchainInfo.imageSharingMode = vk::SharingMode::eExclusive;
-
     swapchainInfo.preTransform = surfaceCapabilities.currentTransform;
-
-    swapchainInfo.presentMode = presentMode;
     swapchainInfo.clipped = VK_TRUE;
 
     vk::SwapchainKHR swapchain = device.createSwapchainKHR(swapchainInfo);
 
-    std::vector<vk::Image> swapchainImages =
-        device.getSwapchainImagesKHR(swapchain);
+    std::vector<vk::Image> swapchainImages = device.getSwapchainImagesKHR(swapchain);
 
-    std::cout << "Image count: " << swapchainImages.size() << "\n";
-    std::cout << "Resolution: " << extent.width << "x" << extent.height << "\n";
-    std::cout << "Swapchain created successfully!\n";
+    // NVRHI wrapping for swapchain images
+    std::vector<nvrhi::TextureHandle> swapchainTextures(swapchainImages.size());
+    std::vector<nvrhi::FramebufferHandle> swapchainFramebuffers(swapchainImages.size());
+
+    for (size_t i = 0; i < swapchainImages.size(); i++)
+    {
+        nvrhi::TextureDesc texDesc;
+        texDesc.width = extent.width;
+        texDesc.height = extent.height;
+        texDesc.format = nvrhi::Format::BGRA8_UNORM;
+        texDesc.initialState = nvrhi::ResourceStates::Present;
+        texDesc.keepInitialState = true;
+        texDesc.isRenderTarget = true;
+
+        swapchainTextures[i] = nvrhiDevice->createHandleForNativeTexture(nvrhi::ObjectTypes::VK_Image,
+            nvrhi::Object(static_cast<VkImage>(swapchainImages[i])),texDesc);
+
+        nvrhi::FramebufferDesc fbDesc; 
+        fbDesc.addColorAttachment(swapchainTextures[i]);
+        swapchainFramebuffers[i] = nvrhiDevice->createFramebuffer(fbDesc);
+    }
+
 
     while (!glfwWindowShouldClose(window))
     {
