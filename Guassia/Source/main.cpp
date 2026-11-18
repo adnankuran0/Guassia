@@ -4,8 +4,38 @@
 #include "nvrhi/vulkan.h"
 #include <iostream>
 #include <vector>
+#include <fstream>
+#include <filesystem>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
+
+std::filesystem::path GetExecutableDir()
+{
+#ifdef _WIN32
+    wchar_t path[MAX_PATH];
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    return std::filesystem::path(path).parent_path();
+#else
+    return std::filesystem::canonical("/proc/self/exe").parent_path();
+#endif
+}
+
+
+std::vector<uint8_t> ReadFile(const std::string& filename)
+{
+    std::ifstream file(filename, std::ios::ate | std::ios::binary);
+    if (!file.is_open())
+        throw std::runtime_error("Failed to open file: " + filename);
+
+    size_t fileSize = static_cast<size_t>(file.tellg());
+    file.seekg(0);
+    std::vector<uint8_t> buffer(fileSize);
+    file.read(reinterpret_cast<char*>(buffer.data()), fileSize);
+    return buffer;
+}
 
 int main()
 {
@@ -199,6 +229,18 @@ int main()
         swapchainFramebuffers[i] = nvrhiDevice->createFramebuffer(fbDesc);
     }
 
+    std::filesystem::path shaderDir = GetExecutableDir() / "Shaders";
+
+    auto vsBinary = ReadFile((shaderDir / "triangle.vert.spv").string());
+    auto fsBinary = ReadFile((shaderDir / "triangle.frag.spv").string());
+
+    nvrhi::ShaderDesc vsDesc;
+    vsDesc.shaderType = nvrhi::ShaderType::Vertex;
+    nvrhi::ShaderHandle vertexShader = nvrhiDevice->createShader(vsDesc, vsBinary.data(), vsBinary.size());
+    nvrhi::ShaderDesc fsDesc;
+    fsDesc.shaderType = nvrhi::ShaderType::Pixel;
+    nvrhi::ShaderHandle fragmentShader = nvrhiDevice->createShader(fsDesc, fsBinary.data(), fsBinary.size());
+
 
     while (!glfwWindowShouldClose(window))
     {
@@ -208,6 +250,8 @@ int main()
     // Cleanup
     device.waitIdle();
 
+    swapchainFramebuffers.clear();
+    swapchainTextures.clear();
     nvrhiDevice = nullptr;
 
     device.destroySwapchainKHR(swapchain);

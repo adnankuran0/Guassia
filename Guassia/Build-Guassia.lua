@@ -4,7 +4,12 @@ project "Guassia"
    cppdialect "C++20"
    staticruntime "off"
 
-   files { "Source/**.h", "Source/**.cpp" }
+   files { 
+       "Source/**.h", 
+       "Source/**.cpp",
+       "Source/Shaders/**.vert",
+       "Source/Shaders/**.frag",
+   }
 
     includedirs
     {
@@ -36,6 +41,13 @@ project "Guassia"
 
    targetdir ("../Binaries/" .. OutputDir .. "/%{prj.name}")
    objdir ("../Binaries/Intermediates/" .. OutputDir .. "/%{prj.name}")
+   debugdir ("../Binaries/" .. OutputDir .. "/%{prj.name}")
+
+   postbuildcommands
+   {
+       '{MKDIR} "%{cfg.targetdir}/Shaders"',
+       '{COPYFILE} "%{prj.location}/Source/Shaders/*.spv" "%{cfg.targetdir}/Shaders/"'
+   }
 
    filter "system:windows"
        systemversion "latest"
