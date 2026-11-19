@@ -9,6 +9,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
+#include "nvrhi/utils.h"
 
 VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 
@@ -107,9 +108,26 @@ int main()
     // Create logical device
     float queuePriority = 1.0f;
     vk::DeviceQueueCreateInfo queueCreateInfo({}, graphicsQueueFamily, 1, &queuePriority);
-    const char* deviceExtensions[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+    const char* deviceExtensions[] = {
+        VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+        VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME,
+        VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME
+    };
 
-    vk::DeviceCreateInfo deviceCreateInfo({}, 1, &queueCreateInfo, 0, nullptr, 1, deviceExtensions);
+    vk::PhysicalDeviceSynchronization2Features sync2Features{};
+    sync2Features.synchronization2 = VK_TRUE;
+
+    vk::PhysicalDeviceDynamicRenderingFeatures dynamicRenderingFeatures{};
+    dynamicRenderingFeatures.dynamicRendering = VK_TRUE;
+    dynamicRenderingFeatures.pNext = &sync2Features;
+
+    vk::DeviceCreateInfo deviceCreateInfo{};
+    deviceCreateInfo.pNext = &dynamicRenderingFeatures;
+    deviceCreateInfo.queueCreateInfoCount = 1;
+    deviceCreateInfo.pQueueCreateInfos = &queueCreateInfo;
+    deviceCreateInfo.enabledExtensionCount = 3;
+    deviceCreateInfo.ppEnabledExtensionNames = deviceExtensions;
+
     vk::Device device = physicalDevice.createDevice(deviceCreateInfo);
     VULKAN_HPP_DEFAULT_DISPATCHER.init(device);
 
@@ -123,7 +141,7 @@ int main()
     nvrhiDesc.graphicsQueue = graphicsQueue;
     nvrhiDesc.graphicsQueueIndex = graphicsQueueFamily;
     nvrhiDesc.deviceExtensions = deviceExtensions;
-    nvrhiDesc.numDeviceExtensions = 1;
+    nvrhiDesc.numDeviceExtensions = 3;
 
     nvrhi::DeviceHandle nvrhiDevice = nvrhi::vulkan::createDevice(nvrhiDesc);
 
@@ -229,6 +247,8 @@ int main()
         swapchainFramebuffers[i] = nvrhiDevice->createFramebuffer(fbDesc);
     }
 
+
+    // Create shaders
     std::filesystem::path shaderDir = GetExecutableDir() / "Shaders";
 
     auto vsBinary = ReadFile((shaderDir / "triangle.vert.spv").string());
@@ -241,14 +261,73 @@ int main()
     fsDesc.shaderType = nvrhi::ShaderType::Pixel;
     nvrhi::ShaderHandle fragmentShader = nvrhiDevice->createShader(fsDesc, fsBinary.data(), fsBinary.size());
 
+    // Create graphics pipeline
+    nvrhi::GraphicsPipelineDesc pipelineDesc;
+    pipelineDesc.VS = vertexShader;
+    pipelineDesc.PS = fragmentShader;
+    pipelineDesc.primType = nvrhi::PrimitiveType::TriangleList;
+    pipelineDesc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+    pipelineDesc.renderState.depthStencilState.depthTestEnable = false;
+    nvrhi::GraphicsPipelineHandle graphicsPipeline = nvrhiDevice->createGraphicsPipeline(pipelineDesc, swapchainFramebuffers[0]);
 
+    // Create command list
+    nvrhi::CommandListHandle commandList = nvrhiDevice->createCommandList();
+    vk::Semaphore imageAvailableSemaphore = device.createSemaphore({});
+    vk::Semaphore renderFinishedSemaphore = device.createSemaphore({});
+
+    // Render Loop
     while (!glfwWindowShouldClose(window))
     {
         glfwPollEvents();
+
+        uint32_t imageIndex = 0;
+        vk::Result acquireRes = device.acquireNextImageKHR(swapchain, UINT64_MAX, imageAvailableSemaphore, nullptr, &imageIndex);
+        if (acquireRes != vk::Result::eSuccess && acquireRes != vk::Result::eSuboptimalKHR)
+            break;
+
+        commandList->open();
+
+        nvrhi::utils::ClearColorAttachment(commandList, swapchainFramebuffers[imageIndex], 0, nvrhi::Color(0.1f, 0.1f, 0.1f, 1.0f));
+
+        nvrhi::GraphicsState state;
+        state.pipeline = graphicsPipeline;
+        state.framebuffer = swapchainFramebuffers[imageIndex];
+        state.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(extent.width), static_cast<float>(extent.height)));
+
+        commandList->setGraphicsState(state);
+
+        nvrhi::DrawArguments drawArgs;
+        drawArgs.vertexCount = 3;
+        commandList->draw(drawArgs);
+        commandList->close();
+
+        nvrhi::vulkan::IDevice* vkNvrhiDevice = static_cast<nvrhi::vulkan::IDevice*>(nvrhiDevice.Get());
+        vkNvrhiDevice->queueWaitForSemaphore(nvrhi::CommandQueue::Graphics, imageAvailableSemaphore, 0);
+        vkNvrhiDevice->queueSignalSemaphore(nvrhi::CommandQueue::Graphics, renderFinishedSemaphore, 0);
+
+        nvrhiDevice->executeCommandList(commandList);
+
+        vk::PresentInfoKHR presentInfo{};
+        presentInfo.waitSemaphoreCount = 1;
+        presentInfo.pWaitSemaphores = &renderFinishedSemaphore;
+        presentInfo.swapchainCount = 1;
+        presentInfo.pSwapchains = &swapchain;
+        presentInfo.pImageIndices = &imageIndex;
+
+        (void)graphicsQueue.presentKHR(presentInfo);
+        nvrhiDevice->waitForIdle();
     }
 
     // Cleanup
     device.waitIdle();
+
+    device.destroySemaphore(renderFinishedSemaphore);
+    device.destroySemaphore(imageAvailableSemaphore);
+
+    commandList = nullptr;
+    graphicsPipeline = nullptr;
+    fragmentShader = nullptr;
+    vertexShader = nullptr;
 
     swapchainFramebuffers.clear();
     swapchainTextures.clear();
