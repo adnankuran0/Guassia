@@ -10,6 +10,7 @@
 #include <windows.h>
 #endif
 #include "nvrhi/utils.h"
+#include <glm/glm.hpp>
 
 VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 
@@ -274,6 +275,8 @@ int main()
     nvrhi::CommandListHandle commandList = nvrhiDevice->createCommandList();
     vk::Semaphore imageAvailableSemaphore = device.createSemaphore({});
     vk::Semaphore renderFinishedSemaphore = device.createSemaphore({});
+
+    glm::vec3 test(5.0, 2.0, 3.0);
 
     // Render Loop
     while (!glfwWindowShouldClose(window))

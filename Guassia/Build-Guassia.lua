@@ -15,6 +15,7 @@ project "Guassia"
     {
         "Source",
         "../Vendor/GLFW/include",
+        "../Vendor/GLM",
         "../Vendor/nvrhi/include",
         "%{os.getenv('VULKAN_SDK')}/Include"
     }
@@ -36,7 +37,9 @@ project "Guassia"
         "NVRHI_HAS_VULKAN",
         "VK_USE_PLATFORM_WIN32_KHR",
         "VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1",
-        "NOMINMAX"
+        "NOMINMAX",
+        "GLM_FORCE_RADIANS",
+        "GLM_FORCE_DEPTH_ZERO_TO_ONE"
     }
 
    targetdir ("../Binaries/" .. OutputDir .. "/%{prj.name}")

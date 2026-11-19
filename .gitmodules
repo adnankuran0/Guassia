@@ -4,3 +4,6 @@
 [submodule "Vendor/nvrhi"]
 	path = Vendor/nvrhi
 	url = https://github.com/NVIDIAGameWorks/nvrhi.git
+[submodule "Vendor/GLM"]
+	path = Vendor/GLM
+	url = https://github.com/g-truc/glm.git
