@@ -17,6 +17,14 @@ Window::Window(unsigned int width, unsigned int height, const std::string& name)
         return;
     }
 
+    glfwSetWindowUserPointer(m_Handle, this); // embed our window wrapper pointer
+    glfwSetFramebufferSizeCallback(m_Handle, [](GLFWwindow* win, int width, int height) 
+        {
+            auto* self = static_cast<Window*>(glfwGetWindowUserPointer(win));
+            self->m_Resized = true;
+        });
+
+
 }
 
 Window::~Window()

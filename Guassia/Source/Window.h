@@ -16,10 +16,13 @@ public:
 	void GetFramebufferSize(int* width, int* height);
 	bool ShouldClose() { return glfwWindowShouldClose(m_Handle); }
 	void Destroy() { glfwDestroyWindow(m_Handle); }
+	bool WasResized() { return m_Resized; }
+	void ResetResizedFlag() { m_Resized = false; }
 
 	GLFWwindow* GetHandle() const { return m_Handle; }
 private:
 	GLFWwindow* m_Handle = nullptr;
+	bool m_Resized = false;
 
 };
 

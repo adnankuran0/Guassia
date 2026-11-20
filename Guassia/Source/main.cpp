@@ -1,50 +1,20 @@
 #include <vulkan/vulkan.hpp>
-
 #include "nvrhi/vulkan.h"
+#include "nvrhi/utils.h"
+#include "glm/glm.hpp"
+
 #include <iostream>
 #include <vector>
-#include <fstream>
-#include <filesystem>
-#ifdef _WIN32
-#include <windows.h>
-#endif
-#include "nvrhi/utils.h"
-#include <glm/glm.hpp>
 
+#include "Utils.h"
 #include "Window.h"
 #include "GraphicsContext.h"
 #include "Swapchain.h"
 
-VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
-
-std::filesystem::path GetExecutableDir()
-{
-#ifdef _WIN32
-    wchar_t path[MAX_PATH];
-    GetModuleFileNameW(nullptr, path, MAX_PATH);
-    return std::filesystem::path(path).parent_path();
-#else
-    return std::filesystem::canonical("/proc/self/exe").parent_path();
-#endif
-}
-
-
-std::vector<uint8_t> ReadFile(const std::string& filename)
-{
-    std::ifstream file(filename, std::ios::ate | std::ios::binary);
-    if (!file.is_open())
-        throw std::runtime_error("Failed to open file: " + filename);
-
-    size_t fileSize = static_cast<size_t>(file.tellg());
-    file.seekg(0);
-    std::vector<uint8_t> buffer(fileSize);
-    file.read(reinterpret_cast<char*>(buffer.data()), fileSize);
-    return buffer;
-}
-
 int main()
 {
     gs::Window window(800,600,"Guassia");
+
     gs::GraphicsContext context(window);
     gs::Swapchain swapchain(context, window);
 
@@ -52,10 +22,10 @@ int main()
     auto nvrhiDevice = context.GetNVRHIDevice();
 
     // Create shaders
-    std::filesystem::path shaderDir = GetExecutableDir() / "Shaders";
+    std::filesystem::path shaderDir = gs::utils::GetExecutableDir() / "Shaders";
 
-    auto vsBinary = ReadFile((shaderDir / "triangle.vert.spv").string());
-    auto fsBinary = ReadFile((shaderDir / "triangle.frag.spv").string());
+    auto vsBinary = gs::utils::ReadFile((shaderDir / "triangle.vert.spv").string());
+    auto fsBinary = gs::utils::ReadFile((shaderDir / "triangle.frag.spv").string());
 
     nvrhi::ShaderDesc vsDesc;
     vsDesc.shaderType = nvrhi::ShaderType::Vertex;
@@ -83,6 +53,9 @@ int main()
     while (!window.ShouldClose())
     {
         glfwPollEvents();
+
+        if (window.WasResized())
+            swapchain.Recreate();
 
         uint32_t imageIndex = 0;
         vk::Result acquireRes = device.acquireNextImageKHR(

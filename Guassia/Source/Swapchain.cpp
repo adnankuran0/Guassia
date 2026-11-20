@@ -7,10 +7,42 @@ using namespace gs;
 
 Swapchain::Swapchain(GraphicsContext& context, Window& window) : m_Context(context), m_Window(window)
 {
-    auto surface = context.GetSurface();
-    auto device = context.GetDevice();
-    auto physicalDevice = context.GetPhysicalDevice();
-    auto nvrhiDevice = context.GetNVRHIDevice();
+    Create(nullptr);
+}
+
+Swapchain::~Swapchain()
+{
+    m_Context.GetDevice().waitIdle();
+    DestroyResources();
+
+    if (m_Swapchain)
+        m_Context.GetDevice().destroySwapchainKHR(m_Swapchain);
+}
+
+void Swapchain::Recreate()
+{
+    auto device = m_Context.GetDevice();
+
+    device.waitIdle();
+
+    DestroyResources();
+
+    vk::SwapchainKHR oldSwapchain = m_Swapchain;
+    m_Swapchain = nullptr;
+
+    Create(oldSwapchain);
+
+    if (oldSwapchain)
+        device.destroySwapchainKHR(oldSwapchain);
+
+}
+
+void Swapchain::Create(vk::SwapchainKHR oldSwapchain)
+{
+    auto surface = m_Context.GetSurface();
+    auto device = m_Context.GetDevice();
+    auto physicalDevice = m_Context.GetPhysicalDevice();
+    auto nvrhiDevice = m_Context.GetNVRHIDevice();
 
     // Get surface capabilities for swapchain creation
     auto surfaceCapabilities = physicalDevice.getSurfaceCapabilitiesKHR(surface);
@@ -27,15 +59,13 @@ Swapchain::Swapchain(GraphicsContext& context, Window& window) : m_Context(conte
         }
     }
 
-    vk::PresentModeKHR presentMode = vk::PresentModeKHR::eFifo;
-
     int width, height;
-    window.GetFramebufferSize(&width, &height);
+    m_Window.GetFramebufferSize(&width, &height);
     // Wait until get a valid framebuffer size
     while (width == 0 || height == 0)
     {
         glfwWaitEvents();
-        window.GetFramebufferSize(&width, &height);
+        m_Window.GetFramebufferSize(&width, &height);
     }
 
     if (surfaceCapabilities.currentExtent.width != UINT32_MAX)
@@ -84,6 +114,8 @@ Swapchain::Swapchain(GraphicsContext& context, Window& window) : m_Context(conte
     swapchainInfo.imageUsage = vk::ImageUsageFlagBits::eColorAttachment;
     swapchainInfo.preTransform = surfaceCapabilities.currentTransform;
     swapchainInfo.clipped = VK_TRUE;
+    swapchainInfo.presentMode = vk::PresentModeKHR::eFifo;
+    swapchainInfo.oldSwapchain = oldSwapchain;
 
     m_Swapchain = device.createSwapchainKHR(swapchainInfo);
 
@@ -112,12 +144,9 @@ Swapchain::Swapchain(GraphicsContext& context, Window& window) : m_Context(conte
     }
 }
 
-Swapchain::~Swapchain()
+void Swapchain::DestroyResources()
 {
-    m_Context.GetDevice().waitIdle();
     m_Framebuffers.clear();
     m_Textures.clear();
-
-    if (m_Swapchain)
-        m_Context.GetDevice().destroySwapchainKHR(m_Swapchain);
+    m_Context.GetNVRHIDevice()->runGarbageCollection();
 }

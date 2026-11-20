@@ -4,6 +4,8 @@
 #include <iostream>
 #include "Window.h"
 
+VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
+
 using namespace gs;
 
 GraphicsContext::GraphicsContext(Window& window) : m_Window(window)

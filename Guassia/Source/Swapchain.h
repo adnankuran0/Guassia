@@ -14,11 +14,15 @@ public:
 	~Swapchain();
 	Swapchain(const Swapchain&) = delete;
 	Swapchain& operator=(const Swapchain&) = delete;
-
+	void Recreate();
 	vk::SwapchainKHR GetHandle() const { return m_Swapchain; }
 	vk::Extent2D GetExtent() const { return m_Extent; }
 	nvrhi::IFramebuffer* GetFramebuffer(uint32_t index) const { return m_Framebuffers[index].Get(); }
 	uint32_t GetImageCount() const { return static_cast<uint32_t>(m_Framebuffers.size()); }
+
+private:
+	void Create(vk::SwapchainKHR oldSwapchain);
+	void DestroyResources();
 
 private:
 	Window& m_Window;
