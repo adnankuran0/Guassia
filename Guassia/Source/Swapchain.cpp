@@ -39,6 +39,15 @@ void Swapchain::Recreate()
 
 void Swapchain::Create(vk::SwapchainKHR oldSwapchain)
 {
+    int width, height;
+    m_Window.GetFramebufferSize(&width, &height);
+    // Wait if window minimized
+    while ((width == 0 || height == 0) && !m_Window.ShouldClose())
+    {
+        glfwWaitEvents();
+        m_Window.GetFramebufferSize(&width, &height);
+    }
+
     auto surface = m_Context.GetSurface();
     auto device = m_Context.GetDevice();
     auto physicalDevice = m_Context.GetPhysicalDevice();
@@ -57,15 +66,6 @@ void Swapchain::Create(vk::SwapchainKHR oldSwapchain)
             surfaceFormat = format;
             break;
         }
-    }
-
-    int width, height;
-    m_Window.GetFramebufferSize(&width, &height);
-    // Wait until get a valid framebuffer size
-    while (width == 0 || height == 0)
-    {
-        glfwWaitEvents();
-        m_Window.GetFramebufferSize(&width, &height);
     }
 
     if (surfaceCapabilities.currentExtent.width != UINT32_MAX)
@@ -121,6 +121,17 @@ void Swapchain::Create(vk::SwapchainKHR oldSwapchain)
 
     std::vector<vk::Image> swapchainImages = device.getSwapchainImagesKHR(m_Swapchain);
 
+    // Create depth texture
+    nvrhi::TextureDesc depthDesc;
+    depthDesc.isRenderTarget = true;
+    depthDesc.width = m_Extent.width;
+    depthDesc.height = m_Extent.height;
+    depthDesc.format = nvrhi::Format::D32;
+    depthDesc.initialState = nvrhi::ResourceStates::DepthWrite;
+    depthDesc.keepInitialState = true;
+    depthDesc.setClearValue(nvrhi::Color(1.f)).setUseClearValue(true);
+    m_DepthTexture = nvrhiDevice->createTexture(depthDesc);
+
     // NVRHI wrapping for swapchain images
     m_Textures.resize(swapchainImages.size());
     m_Framebuffers.resize(swapchainImages.size());
@@ -137,9 +148,11 @@ void Swapchain::Create(vk::SwapchainKHR oldSwapchain)
 
         m_Textures[i] = nvrhiDevice->createHandleForNativeTexture(nvrhi::ObjectTypes::VK_Image,
             nvrhi::Object(static_cast<VkImage>(swapchainImages[i])), texDesc);
+        
 
         nvrhi::FramebufferDesc fbDesc;
         fbDesc.addColorAttachment(m_Textures[i]);
+        fbDesc.setDepthAttachment(m_DepthTexture);
         m_Framebuffers[i] = nvrhiDevice->createFramebuffer(fbDesc);
     }
 }
@@ -148,5 +161,6 @@ void Swapchain::DestroyResources()
 {
     m_Framebuffers.clear();
     m_Textures.clear();
+    m_DepthTexture = nullptr;
     m_Context.GetNVRHIDevice()->runGarbageCollection();
 }
