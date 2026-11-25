@@ -9,9 +9,11 @@
 #include "Window.h"
 #include "GraphicsContext.h"
 #include "Swapchain.h"
+#include "Renderer.h"
 
 #include "glm/glm.hpp"
 #include "glm/gtc/matrix_transform.hpp"
+
 
 struct Vertex
 {
@@ -46,6 +48,7 @@ int main()
 
     gs::GraphicsContext context(window);
     gs::Swapchain swapchain(context, window);
+    gs::Renderer renderer(context,swapchain);
 
     auto device = context.GetDevice();
     auto nvrhiDevice = context.GetNVRHIDevice();
@@ -99,11 +102,6 @@ int main()
     pipelineDesc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::Less;
     nvrhi::GraphicsPipelineHandle graphicsPipeline = nvrhiDevice->createGraphicsPipeline(pipelineDesc, swapchain.GetFramebuffer(0)->getFramebufferInfo());
 
-    // Create command list
-    nvrhi::CommandListHandle commandList = context.GetNVRHIDevice()->createCommandList();
-    vk::Semaphore imageAvailableSemaphore = context.GetDevice().createSemaphore({});
-    vk::Semaphore renderFinishedSemaphore = context.GetDevice().createSemaphore({});
-
     // Create buffers
     nvrhi::BufferDesc vbDesc;
     vbDesc.byteSize = sizeof(vertices);
@@ -120,38 +118,28 @@ int main()
     nvrhi::BufferHandle indexBuffer = nvrhiDevice->createBuffer(ibDesc);
 
     // Set buffers
-    commandList->open();
-    commandList->writeBuffer(vertexBuffer, &vertices, sizeof(vertices));
-    commandList->writeBuffer(indexBuffer, &indices, sizeof(indices));
-    commandList->close();
-    nvrhiDevice->executeCommandList(commandList);
-    nvrhiDevice->waitForIdle();
-
+    {
+        nvrhi::CommandListHandle uploadCmd = nvrhiDevice->createCommandList();
+        uploadCmd->open();
+        uploadCmd->writeBuffer(vertexBuffer, vertices, sizeof(vertices));
+        uploadCmd->writeBuffer(indexBuffer, indices, sizeof(indices));
+        uploadCmd->close();
+        nvrhiDevice->executeCommandList(uploadCmd);
+        nvrhiDevice->waitForIdle();
+    }
 
 
     // Render Loop
     while (!window.ShouldClose())
     {
         glfwPollEvents();
-
-        if (window.WasResized())
-        {
-            window.ResetResizedFlag();
-            swapchain.Recreate();
+        if (!renderer.BeginFrame(window))
             continue;
-        }
 
-        uint32_t imageIndex = 0;
-        vk::Result acquireRes = device.acquireNextImageKHR(
-            swapchain.GetHandle(), UINT64_MAX, imageAvailableSemaphore, nullptr, &imageIndex);
-        if (acquireRes != vk::Result::eSuccess && acquireRes != vk::Result::eSuboptimalKHR)
-            break;
-
-        commandList->open();
-
-        nvrhi::IFramebuffer* currentFB = swapchain.GetFramebuffer(imageIndex);
-        nvrhi::utils::ClearColorAttachment(commandList, currentFB, 0, nvrhi::Color(0.1f, 0.1f, 0.1f, 1.0f));
-        nvrhi::utils::ClearDepthStencilAttachment(commandList, currentFB, 1.0f, 0);
+        auto* cmd = renderer.GetCommandList();
+        nvrhi::IFramebuffer* currentFB = renderer.GetCurrentFramebuffer();
+        nvrhi::utils::ClearColorAttachment(cmd, currentFB, 0, nvrhi::Color(0.1f, 0.1f, 0.1f, 1.0f));
+        nvrhi::utils::ClearDepthStencilAttachment(cmd, currentFB, 1.0f, 0);
 
         nvrhi::GraphicsState state;
         state.pipeline = graphicsPipeline;
@@ -167,48 +155,25 @@ int main()
             .setOffset(0);
         auto extent = swapchain.GetExtent();
         state.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(extent.width), static_cast<float>(extent.height)));
-        commandList->setGraphicsState(state);
+        cmd->setGraphicsState(state);
 
         // MVP
         float t = (float)glfwGetTime();
         glm::mat4 model = glm::rotate(glm::mat4(1.0f), t, glm::vec3(0.5f, 1.0f, 0.0f));
         glm::mat4 view = glm::lookAt(glm::vec3(2, 2, 3), glm::vec3(0), glm::vec3(0, 1, 0));
-        glm::mat4 proj = glm::perspective(glm::radians(45.0f),
-            (float)extent.width / (float)extent.height, 0.1f, 100.0f);
+        glm::mat4 proj = glm::perspective(glm::radians(45.0f), (float)extent.width / (float)extent.height, 0.1f, 100.0f);
         glm::mat4 mvp = proj * view * model;
 
-        commandList->setPushConstants(&mvp, sizeof(mvp));
+        cmd->setPushConstants(&mvp, sizeof(mvp));
 
         nvrhi::DrawArguments drawArgs;
         drawArgs.vertexCount = 36;
-        commandList->drawIndexed(drawArgs);
-        commandList->close();
-
-        nvrhi::vulkan::IDevice* vkNvrhiDevice = static_cast<nvrhi::vulkan::IDevice*>(nvrhiDevice.Get());
-        vkNvrhiDevice->queueWaitForSemaphore(nvrhi::CommandQueue::Graphics, imageAvailableSemaphore, 0);
-        vkNvrhiDevice->queueSignalSemaphore(nvrhi::CommandQueue::Graphics, renderFinishedSemaphore, 0);
-
-        nvrhiDevice->executeCommandList(commandList);
-
-        vk::SwapchainKHR scHandle = swapchain.GetHandle();
-        vk::PresentInfoKHR presentInfo{};
-        presentInfo.waitSemaphoreCount = 1;
-        presentInfo.pWaitSemaphores = &renderFinishedSemaphore;
-        presentInfo.swapchainCount = 1;
-        presentInfo.pSwapchains = &scHandle;
-        presentInfo.pImageIndices = &imageIndex;
-
-        (void)context.GetGraphicsQueue().presentKHR(presentInfo);
-        nvrhiDevice->waitForIdle();
+        cmd->drawIndexed(drawArgs);
+        
+        renderer.EndFrame();
     }
 
-    // Cleanup
     device.waitIdle();
-    device.destroySemaphore(renderFinishedSemaphore);
-    device.destroySemaphore(imageAvailableSemaphore);
-
-
-    commandList = nullptr;
     graphicsPipeline = nullptr;
     fragmentShader = nullptr;
     vertexShader = nullptr;
