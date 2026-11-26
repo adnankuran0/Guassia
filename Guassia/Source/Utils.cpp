@@ -24,3 +24,13 @@ std::vector<uint8_t> gs::utils::ReadFile(const std::string& filename)
     file.read(reinterpret_cast<char*>(buffer.data()), fileSize);
     return buffer;
 }
+
+nvrhi::ShaderHandle gs::utils::LoadShader(nvrhi::IDevice* nvrhiDevice, const std::filesystem::path& path, nvrhi::ShaderType type)
+{
+    auto binary = gs::utils::ReadFile(path.string());
+
+    nvrhi::ShaderDesc shaderDesc;
+    shaderDesc.shaderType = type;
+    return nvrhiDevice->createShader(shaderDesc, binary.data(), binary.size());
+
+}

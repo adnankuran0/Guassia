@@ -10,6 +10,7 @@
 #include "GraphicsContext.h"
 #include "Swapchain.h"
 #include "Renderer.h"
+#include "Camera.h"
 
 #include "glm/glm.hpp"
 #include "glm/gtc/matrix_transform.hpp"
@@ -45,27 +46,19 @@ const uint16_t indices[] = {
 int main()
 {
     gs::Window window(800,600,"Guassia");
-
     gs::GraphicsContext context(window);
     gs::Swapchain swapchain(context, window);
     gs::Renderer renderer(context,swapchain);
+    gs::Camera camera;
 
     auto device = context.GetDevice();
     auto nvrhiDevice = context.GetNVRHIDevice();
 
     // Create shaders
     std::filesystem::path shaderDir = gs::utils::GetExecutableDir() / "Shaders";
-
-    auto vsBinary = gs::utils::ReadFile((shaderDir / "cube.vert.spv").string());
-    auto fsBinary = gs::utils::ReadFile((shaderDir / "cube.frag.spv").string());
-
-    nvrhi::ShaderDesc vsDesc;
-    vsDesc.shaderType = nvrhi::ShaderType::Vertex;
-    nvrhi::ShaderHandle vertexShader = context.GetNVRHIDevice()->createShader(vsDesc, vsBinary.data(), vsBinary.size());
-    nvrhi::ShaderDesc fsDesc;
-    fsDesc.shaderType = nvrhi::ShaderType::Pixel;
-    nvrhi::ShaderHandle fragmentShader = context.GetNVRHIDevice()->createShader(fsDesc, fsBinary.data(), fsBinary.size());
-
+    nvrhi::ShaderHandle vertexShader = gs::utils::LoadShader(nvrhiDevice, shaderDir / "cube.vert.spv", nvrhi::ShaderType::Vertex);
+    nvrhi::ShaderHandle fragmentShader = gs::utils::LoadShader(nvrhiDevice, shaderDir / "cube.frag.spv", nvrhi::ShaderType::Pixel);
+     
     // Input data layout
     nvrhi::VertexAttributeDesc attrs[] = {
     nvrhi::VertexAttributeDesc().setName("POSITION")
@@ -160,9 +153,7 @@ int main()
         // MVP
         float t = (float)glfwGetTime();
         glm::mat4 model = glm::rotate(glm::mat4(1.0f), t, glm::vec3(0.5f, 1.0f, 0.0f));
-        glm::mat4 view = glm::lookAt(glm::vec3(2, 2, 3), glm::vec3(0), glm::vec3(0, 1, 0));
-        glm::mat4 proj = glm::perspective(glm::radians(45.0f), (float)extent.width / (float)extent.height, 0.1f, 100.0f);
-        glm::mat4 mvp = proj * view * model;
+        glm::mat4 mvp = camera.Proj((float)extent.width / (float)extent.height) * camera.View() * model;
 
         cmd->setPushConstants(&mvp, sizeof(mvp));
 

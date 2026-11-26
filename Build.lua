@@ -13,6 +13,7 @@ OutputDir = "%{cfg.system}-%{cfg.architecture}/%{cfg.buildcfg}"
 group "Dependencies"
     include "Vendor/Premake/Build-GLFW.lua"
     include "Vendor/Premake/Build-NVRHI.lua"
+    include "Vendor/Premake/Build-ImGui.lua"
 group ""
 
 include "Guassia/Build-Guassia.lua"

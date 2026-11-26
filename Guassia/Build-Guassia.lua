@@ -16,6 +16,7 @@ project "Guassia"
         "Source",
         "../Vendor/GLFW/include",
         "../Vendor/GLM",
+        "../Vendor/imgui",
         "../Vendor/nvrhi/include",
         "%{os.getenv('VULKAN_SDK')}/Include"
     }
@@ -29,6 +30,7 @@ project "Guassia"
     {
         "GLFW",
         "NVRHI",
+        "ImGui",
         "vulkan-1.lib"
     }
 
