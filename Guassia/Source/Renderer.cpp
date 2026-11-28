@@ -80,6 +80,8 @@ void Renderer::EndFrame()
 
 	(void)m_Context.GetGraphicsQueue().presentKHR(presentInfo);
 
+	nvrhiDevice->runGarbageCollection();
+
 	m_CurrentFrame = (m_CurrentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
 }
 

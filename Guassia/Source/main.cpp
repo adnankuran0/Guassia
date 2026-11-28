@@ -10,6 +10,7 @@
 #include "GraphicsContext.h"
 #include "Swapchain.h"
 #include "Renderer.h"
+#include "ImGuiRenderer.h"
 #include "Camera.h"
 
 #include "glm/glm.hpp"
@@ -49,6 +50,7 @@ int main()
     gs::GraphicsContext context(window);
     gs::Swapchain swapchain(context, window);
     gs::Renderer renderer(context,swapchain);
+    gs::ImGuiRenderer imguiRenderer(context, window);
     gs::Camera camera;
 
     auto device = context.GetDevice();
@@ -128,6 +130,7 @@ int main()
         glfwPollEvents();
         if (!renderer.BeginFrame(window))
             continue;
+        imguiRenderer.BeginFrame();
 
         auto* cmd = renderer.GetCommandList();
         nvrhi::IFramebuffer* currentFB = renderer.GetCurrentFramebuffer();
@@ -150,9 +153,12 @@ int main()
         state.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(extent.width), static_cast<float>(extent.height)));
         cmd->setGraphicsState(state);
 
+        static float speed = 1.0f;
+        ImGui::SliderFloat("Speed",&speed,0.0f,10.0f);
+
         // MVP
         float t = (float)glfwGetTime();
-        glm::mat4 model = glm::rotate(glm::mat4(1.0f), t, glm::vec3(0.5f, 1.0f, 0.0f));
+        glm::mat4 model = glm::rotate(glm::mat4(1.0f), t * speed, glm::vec3(0.5f, 1.0f, 0.0f));
         glm::mat4 mvp = camera.Proj((float)extent.width / (float)extent.height) * camera.View() * model;
 
         cmd->setPushConstants(&mvp, sizeof(mvp));
@@ -160,7 +166,10 @@ int main()
         nvrhi::DrawArguments drawArgs;
         drawArgs.vertexCount = 36;
         cmd->drawIndexed(drawArgs);
+
         
+        imguiRenderer.Render(cmd, currentFB);
+
         renderer.EndFrame();
     }
 
