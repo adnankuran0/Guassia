@@ -7,10 +7,7 @@ namespace gs {
 class GraphicsContext;
 class Window;
 
-struct FrameData
-{
 
-};
 
 class Swapchain
 {

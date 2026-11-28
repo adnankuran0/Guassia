@@ -5,6 +5,14 @@
 
 namespace gs {
 
+struct FrameData
+{
+	nvrhi::CommandListHandle commandList;
+	vk::Semaphore imageAvailableSemaphore;
+	vk::Semaphore renderFinishedSemaphore;
+	nvrhi::EventQueryHandle frameFence;
+};
+
 class Renderer
 {
 public:
@@ -15,11 +23,11 @@ public:
 	nvrhi::ICommandList* GetCommandList();
 	nvrhi::IFramebuffer* GetCurrentFramebuffer();
 
+	static constexpr uint32_t MAX_FRAMES_IN_FLIGHT = 2;
 private:
+	std::array<FrameData, MAX_FRAMES_IN_FLIGHT> m_Frames;
 
-	nvrhi::CommandListHandle m_CommandList;
-	vk::Semaphore m_ImageAvailableSemaphore;
-	vk::Semaphore m_RenderFinishedSemaphore;
+	uint32_t m_CurrentFrame = 0;
 	uint32_t m_ImageIndex = 0;
 
 	GraphicsContext& m_Context;

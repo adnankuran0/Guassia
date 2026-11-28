@@ -4,18 +4,27 @@ using namespace gs;
 
 Renderer::Renderer(GraphicsContext& context, Swapchain& swapchain) : m_Context(context), m_Swapchain(swapchain)
 {
-	m_CommandList = context.GetNVRHIDevice()->createCommandList();
-	m_ImageAvailableSemaphore = context.GetDevice().createSemaphore({});
-	m_RenderFinishedSemaphore = context.GetDevice().createSemaphore({});
+	auto nvrhiDevice = context.GetNVRHIDevice();
+	auto device = context.GetDevice();
+
+	for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
+	{
+		m_Frames[i].commandList = nvrhiDevice->createCommandList();
+		m_Frames[i].imageAvailableSemaphore = device.createSemaphore({});
+		m_Frames[i].renderFinishedSemaphore = device.createSemaphore({});
+		m_Frames[i].frameFence = nvrhiDevice->createEventQuery();
+	}
 }
 
 Renderer::~Renderer()
 {
 	auto device = m_Context.GetDevice();
 	device.waitIdle();
-	device.destroySemaphore(m_RenderFinishedSemaphore);
-	device.destroySemaphore(m_ImageAvailableSemaphore);
-
+	for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i)
+	{
+		device.destroySemaphore(m_Frames[i].renderFinishedSemaphore);
+		device.destroySemaphore(m_Frames[i].imageAvailableSemaphore);
+	}
 
 }
 
@@ -27,44 +36,56 @@ bool Renderer::BeginFrame(Window& window)
 		m_Swapchain.Recreate();
 		return false;
 	}
+	;
+	auto nvrhiDevice = m_Context.GetNVRHIDevice();
+	FrameData& current = m_Frames[m_CurrentFrame];
+
+	nvrhiDevice->waitEventQuery(current.frameFence);
+	nvrhiDevice->resetEventQuery(current.frameFence);
+
+
 
 	vk::Result acquireRes = m_Context.GetDevice().acquireNextImageKHR(
-		m_Swapchain.GetHandle(), UINT64_MAX, m_ImageAvailableSemaphore, nullptr, &m_ImageIndex);
+		m_Swapchain.GetHandle(), UINT64_MAX, current.imageAvailableSemaphore, nullptr, &m_ImageIndex);
 	if (acquireRes != vk::Result::eSuccess && acquireRes != vk::Result::eSuboptimalKHR)
 		return false;
 
-	m_CommandList->open();
+	current.commandList->open();
 	return true;
 
 }
 
 void Renderer::EndFrame()
 {
-	m_CommandList->close();
+	FrameData& current = m_Frames[m_CurrentFrame];
+	current.commandList->close();
 
 	auto nvrhiDevice = m_Context.GetNVRHIDevice();
 
 	nvrhi::vulkan::IDevice* vkNvrhiDevice = static_cast<nvrhi::vulkan::IDevice*>(nvrhiDevice.Get());
-	vkNvrhiDevice->queueWaitForSemaphore(nvrhi::CommandQueue::Graphics, m_ImageAvailableSemaphore, 0);
-	vkNvrhiDevice->queueSignalSemaphore(nvrhi::CommandQueue::Graphics, m_RenderFinishedSemaphore, 0);
+	vkNvrhiDevice->queueWaitForSemaphore(nvrhi::CommandQueue::Graphics, current.imageAvailableSemaphore, 0);
+	vkNvrhiDevice->queueSignalSemaphore(nvrhi::CommandQueue::Graphics, current.renderFinishedSemaphore, 0);
 
-	nvrhiDevice->executeCommandList(m_CommandList);
+	nvrhiDevice->executeCommandList(current.commandList);
+
+	nvrhiDevice->setEventQuery(current.frameFence, nvrhi::CommandQueue::Graphics);
 
 	vk::SwapchainKHR scHandle = m_Swapchain.GetHandle();
 	vk::PresentInfoKHR presentInfo{};
 	presentInfo.waitSemaphoreCount = 1;
-	presentInfo.pWaitSemaphores = &m_RenderFinishedSemaphore;
+	presentInfo.pWaitSemaphores = &current.renderFinishedSemaphore;
 	presentInfo.swapchainCount = 1;
 	presentInfo.pSwapchains = &scHandle;
 	presentInfo.pImageIndices = &m_ImageIndex;
 
 	(void)m_Context.GetGraphicsQueue().presentKHR(presentInfo);
-	nvrhiDevice->waitForIdle();
+
+	m_CurrentFrame = (m_CurrentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
 }
 
 nvrhi::ICommandList* Renderer::GetCommandList()
 {
-	return m_CommandList;
+	return m_Frames[m_CurrentFrame].commandList;
 }
 
 nvrhi::IFramebuffer* Renderer::GetCurrentFramebuffer()
