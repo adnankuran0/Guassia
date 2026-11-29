@@ -18,6 +18,7 @@ project "Guassia"
         "../Vendor/GLM",
         "../Vendor/imgui",
         "../Vendor/nvrhi/include",
+        "../Vendor/tinyply",
         "%{os.getenv('VULKAN_SDK')}/Include"
     }
 
