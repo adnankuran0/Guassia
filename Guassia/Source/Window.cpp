@@ -21,7 +21,17 @@ Window::Window(unsigned int width, unsigned int height, const std::string& name)
     glfwSetFramebufferSizeCallback(m_Handle, [](GLFWwindow* win, int width, int height) 
         {
             auto* self = static_cast<Window*>(glfwGetWindowUserPointer(win));
-            self->m_Resized = true;
+            if (self)
+                self->m_Resized = true;
+        });
+
+    glfwSetScrollCallback(m_Handle, [](GLFWwindow* win, double xoffset, double yoffset)
+        {
+            auto* self = static_cast<Window*>(glfwGetWindowUserPointer(win));
+            if (self && self->m_ScrollCallback)
+            {
+                self->m_ScrollCallback(xoffset, yoffset);
+            }
         });
 
 

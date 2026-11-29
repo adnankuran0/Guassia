@@ -2,6 +2,7 @@
 #define GLFW_INCLUDE_NONE
 #include "GLFW/glfw3.h"
 #include <string>
+#include <functional>
 
 namespace gs {
 
@@ -20,9 +21,13 @@ public:
 	void ResetResizedFlag() { m_Resized = false; }
 
 	GLFWwindow* GetHandle() const { return m_Handle; }
+
+	void SetScrollCallback(std::function<void(double, double)> callback) { m_ScrollCallback = callback; }
+
 private:
 	GLFWwindow* m_Handle = nullptr;
 	bool m_Resized = false;
+	std::function<void(double, double)> m_ScrollCallback;
 
 };
 

@@ -12,6 +12,15 @@ public:
 	glm::mat4 Proj(float aspect) const;
 	glm::vec3 Forward() const;
 	glm::vec3 Right() const;
+	void SetPosition(const glm::vec3& pos) { m_Position = pos; }
+	const glm::vec3& GetPosition() const { return m_Position; }
+	void Move(const glm::vec3& delta) { m_Position += delta; }
+	void Rotate(float deltaYaw, float deltaPitch)
+	{
+		m_Yaw += deltaYaw;
+		m_Pitch = glm::clamp(m_Pitch + deltaPitch, -89.0f, 89.0f);
+	}
+
 private:
 
 	glm::vec3 m_Position = glm::vec3(0.0f, 0.0f, 3.0f);

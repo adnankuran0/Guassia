@@ -12,6 +12,7 @@
 #include "Renderer.h"
 #include "ImGuiRenderer.h"
 #include "Camera.h"
+#include "CameraController.h"
 #include "PLYLoader.h"
 
 
@@ -64,6 +65,7 @@ int main(int argc, char* argv[])
     gs::Renderer renderer(context,swapchain);
     gs::ImGuiRenderer imguiRenderer(context, window);
     gs::Camera camera;
+    gs::CameraController cameraController(camera,window);
     gs::PLYLoader plyLoader;
 
     auto gaussians = plyLoader.LoadGaussianData(plyFilePath);
@@ -146,11 +148,20 @@ int main(int argc, char* argv[])
         nvrhiDevice->waitForIdle();
     }
 
+    float lastTime = (float)glfwGetTime();
 
     // Render Loop
     while (!window.ShouldClose())
     {
+        float currentTime = (float)glfwGetTime();
+        float deltaTime = currentTime - lastTime;
+        lastTime = currentTime;
+
         glfwPollEvents();
+
+        cameraController.OnUpdate(deltaTime);
+
+
         if (!renderer.BeginFrame(window))
             continue;
         imguiRenderer.BeginFrame();
