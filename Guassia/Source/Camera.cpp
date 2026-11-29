@@ -30,5 +30,7 @@ glm::mat4 Camera::View() const
 
 glm::mat4 Camera::Proj(float aspect) const
 {
-	return glm::perspective(glm::radians(m_FOV), aspect, m_NearPlane, m_FarPlane);
+	glm::mat4 proj = glm::perspective(glm::radians(m_FOV), aspect, m_NearPlane, m_FarPlane);
+	proj[1][1] *= -1.0f; // vulkan y flip
+	return proj;
 }

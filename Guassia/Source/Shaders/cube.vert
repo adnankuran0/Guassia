@@ -10,4 +10,5 @@ void main()
 {
     gl_Position = pc.mvp * vec4(inPos, 1.0);
     vColor = inColor;
+    gl_PointSize = 3.0;
 }
