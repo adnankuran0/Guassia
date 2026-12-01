@@ -1,5 +1,13 @@
 #version 450
-layout(location = 0) in vec3 vColor;
+layout(location = 0) in vec4 vColor;
+layout(location = 1) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 
-void main() { outColor = vec4(vColor, 1.0); }
+void main()
+{
+    float r2 = dot(vUV, vUV);
+    if (r2 > 1.0) discard;
+
+    float alpha = vColor.a * exp(-4.5 * r2); // gaussian fallof
+    outColor = vec4(vColor.rgb, alpha);
+}
