@@ -4,6 +4,8 @@
 
 #include <iostream>
 #include <vector>
+#include <algorithm>
+#include <numeric>
 
 #include "Utils.h"
 #include "Window.h"
@@ -18,6 +20,8 @@
 
 #include "glm/glm.hpp"
 #include "glm/gtc/matrix_transform.hpp"
+
+
 
 struct Vertex
 {
@@ -151,6 +155,11 @@ int main(int argc, char* argv[])
 
     float lastTime = (float)glfwGetTime();
 
+    std::vector<Vertex> sortedVertices(pointVertices.size());
+    std::vector<uint32_t> order(pointVertices.size());
+    std::vector<float> depths(pointVertices.size());
+    std::iota(order.begin(), order.end(), 0);
+
     // Render Loop
     while (!window.ShouldClose())
     {
@@ -198,6 +207,22 @@ int main(int argc, char* argv[])
         float t = (float)glfwGetTime();
         glm::mat4 model = glm::rotate(glm::mat4(1.0f), t * speed, glm::vec3(0.0f, 1.0f, 0.0f));
         model = glm::scale(model, glm::vec3(scale));
+
+        // depth sort
+        glm::mat4 modelView = camera.View() * model;
+        glm::vec3 row2 = glm::vec3(modelView[0][2], modelView[1][2], modelView[2][2]);
+        float tz = modelView[3][2];
+
+        for (size_t i = 0; i < pointVertices.size(); ++i)
+            depths[i] = glm::dot(row2, pointVertices[i].pos) + tz;
+
+        std::sort(order.begin(), order.end(),
+            [&](uint32_t a, uint32_t b) { return depths[a] < depths[b]; });
+
+        for (size_t i = 0; i < order.size(); ++i)
+            sortedVertices[i] = pointVertices[order[i]];
+
+        cmd->writeBuffer(vertexBuffer, sortedVertices.data(), vbDesc.byteSize);
 
         float aspect = (float)extent.width / (float)extent.height;
         glm::mat4 proj = camera.Proj(aspect);
