@@ -1,0 +1,57 @@
+#version 450
+
+layout(local_size_x = 256) in;
+
+struct Gaussian
+{
+    float px;
+    float py;
+    float pz;
+    float sx;
+    float sy;
+    float sz;
+    float rw;
+    float rx;
+    float ry;
+    float rz;
+    float cr;
+    float cg;
+    float cb;
+    float opacity;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer GaussiansBuf
+{
+    Gaussian gaussians[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer KeysBuf
+{
+    uint keys[];
+};
+
+layout(std430, set = 0, binding = 2) writeonly buffer ValsBuf
+{
+    uint vals[];
+};
+
+layout(push_constant) uniform PC
+{
+    vec4 row2_tz;
+    uint count;
+} pc;
+
+void main()
+{
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= pc.count)
+        return;
+
+    Gaussian g = gaussians[gid];
+    float depth = pc.row2_tz.x * g.px + pc.row2_tz.y * g.py + pc.row2_tz.z * g.pz + pc.row2_tz.w;
+    uint u = floatBitsToUint(depth);
+    uint mask = ((u >> 31u) != 0u) ? 0xFFFFFFFFu : 0x80000000u;
+
+    keys[gid] = u ^ mask;
+    vals[gid] = gid;
+}

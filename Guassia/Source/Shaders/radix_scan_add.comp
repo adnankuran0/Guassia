@@ -1,0 +1,34 @@
+#version 450
+
+layout(local_size_x = 256) in;
+
+layout(std430, set = 0, binding = 0) buffer DataBuf
+{
+    uint data[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer BlockSumsBuf
+{
+    uint blockSums[];
+};
+
+layout(push_constant) uniform PC
+{
+    uint count;
+} pc;
+
+void main()
+{
+    uint wg = gl_WorkGroupID.x;
+    uint lid = gl_LocalInvocationID.x;
+    uint base = wg * 512u;
+    uint addVal = blockSums[wg];
+
+    uint i0 = base + lid;
+    uint i1 = base + lid + 256u;
+
+    if (i0 < pc.count)
+        data[i0] += addVal;
+    if (i1 < pc.count)
+        data[i1] += addVal;
+}

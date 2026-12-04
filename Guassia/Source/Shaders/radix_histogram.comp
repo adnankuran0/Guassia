@@ -1,0 +1,42 @@
+#version 450
+
+layout(local_size_x = 256) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer KeysInBuf
+{
+    uint keysIn[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer HistBuf
+{
+    uint histograms[];
+};
+
+layout(push_constant) uniform PC
+{
+    uint count;
+    uint numBlocks;
+    uint shift;
+} pc;
+
+shared uint localHist[16];
+
+void main()
+{
+    uint lid = gl_LocalInvocationID.x;
+    uint gid = gl_GlobalInvocationID.x;
+
+    if (lid < 16u)
+        localHist[lid] = 0u;
+    barrier();
+
+    if (gid < pc.count)
+    {
+        uint digit = (keysIn[gid] >> pc.shift) & 0xFu;
+        atomicAdd(localHist[digit], 1u);
+    }
+    barrier();
+
+    if (lid < 16u)
+        histograms[lid * pc.numBlocks + gl_WorkGroupID.x] = localHist[lid];
+}

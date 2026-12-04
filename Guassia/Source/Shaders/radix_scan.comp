@@ -1,0 +1,73 @@
+#version 450
+
+layout(local_size_x = 256) in;
+
+layout(std430, set = 0, binding = 0) buffer DataBuf
+{
+    uint data[];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer BlockSumsBuf
+{
+    uint blockSums[];
+};
+
+layout(push_constant) uniform PC
+{
+    uint count;
+    uint writeSums;
+} pc;
+
+shared uint sdata[512];
+
+void main()
+{
+    uint lid = gl_LocalInvocationID.x;
+    uint wg = gl_WorkGroupID.x;
+    uint base = wg * 512u;
+    uint i0 = base + lid;
+    uint i1 = base + lid + 256u;
+
+    sdata[lid] = (i0 < pc.count) ? data[i0] : 0u;
+    sdata[lid + 256u] = (i1 < pc.count) ? data[i1] : 0u;
+
+    uint offset = 1u;
+    for (uint d = 256u; d > 0u; d >>= 1u)
+    {
+        barrier();
+        if (lid < d)
+        {
+            uint ai = offset * (2u * lid + 1u) - 1u;
+            uint bi = offset * (2u * lid + 2u) - 1u;
+            sdata[bi] += sdata[ai];
+        }
+        offset <<= 1u;
+    }
+
+    if (lid == 0u)
+    {
+        if (pc.writeSums != 0u)
+            blockSums[wg] = sdata[511];
+        sdata[511] = 0u;
+    }
+
+    for (uint d = 1u; d < 512u; d <<= 1u)
+    {
+        offset >>= 1u;
+        barrier();
+        if (lid < d)
+        {
+            uint ai = offset * (2u * lid + 1u) - 1u;
+            uint bi = offset * (2u * lid + 2u) - 1u;
+            uint t = sdata[ai];
+            sdata[ai] = sdata[bi];
+            sdata[bi] += t;
+        }
+    }
+    barrier();
+
+    if (i0 < pc.count)
+        data[i0] = sdata[lid];
+    if (i1 < pc.count)
+        data[i1] = sdata[lid + 256u];
+}

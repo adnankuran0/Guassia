@@ -4,8 +4,8 @@
 
 #include <iostream>
 #include <vector>
+#include <memory>
 #include <algorithm>
-#include <numeric>
 
 #include "Utils.h"
 #include "Window.h"
@@ -16,6 +16,7 @@
 #include "Camera.h"
 #include "CameraController.h"
 #include "PLYLoader.h"
+#include "GPUSorter.h"
 
 #include "glm/glm.hpp"
 #include "glm/gtc/matrix_transform.hpp"
@@ -56,56 +57,50 @@ int main(int argc, char* argv[])
     std::filesystem::path shaderDir = gs::utils::GetExecutableDir() / "Shaders";
     nvrhi::ShaderHandle vertexShader = gs::utils::LoadShader(nvrhiDevice, shaderDir / "cube.vert.spv", nvrhi::ShaderType::Vertex);
     nvrhi::ShaderHandle fragmentShader = gs::utils::LoadShader(nvrhiDevice, shaderDir / "cube.frag.spv", nvrhi::ShaderType::Pixel);
-     
-    nvrhi::VertexAttributeDesc attrs[] = {
-        nvrhi::VertexAttributeDesc().setName("POSITION")
-            .setFormat(nvrhi::Format::RGB32_FLOAT)
-            .setOffset(offsetof(gs::Gaussian, pos))
-            .setElementStride(sizeof(gs::Gaussian))
-            .setIsInstanced(true),
 
-        nvrhi::VertexAttributeDesc().setName("SCALE")
-            .setFormat(nvrhi::Format::RGB32_FLOAT)
-            .setOffset(offsetof(gs::Gaussian, scale))
-            .setElementStride(sizeof(gs::Gaussian))
-            .setIsInstanced(true),
+    nvrhi::BufferDesc gbDesc;
+    gbDesc.byteSize = std::max<size_t>(1, gaussians.size()) * sizeof(gs::Gaussian);
+    gbDesc.structStride = sizeof(gs::Gaussian);
+    gbDesc.initialState = nvrhi::ResourceStates::ShaderResource;
+    gbDesc.keepInitialState = true;
+    nvrhi::BufferHandle gaussianBuffer = nvrhiDevice->createBuffer(gbDesc);
 
-        nvrhi::VertexAttributeDesc().setName("ROTATION")
-            .setFormat(nvrhi::Format::RGBA32_FLOAT)
-            .setOffset(offsetof(gs::Gaussian, rot))
-            .setElementStride(sizeof(gs::Gaussian))
-            .setIsInstanced(true),
+    if (!gaussians.empty())
+    {
+        nvrhi::CommandListHandle uploadCmd = nvrhiDevice->createCommandList();
+        uploadCmd->open();
+        uploadCmd->writeBuffer(gaussianBuffer, gaussians.data(), gaussians.size() * sizeof(gs::Gaussian));
+        uploadCmd->close();
+        nvrhiDevice->executeCommandList(uploadCmd);
+        nvrhiDevice->waitForIdle();
+    }
 
-        nvrhi::VertexAttributeDesc().setName("COLOR")
-            .setFormat(nvrhi::Format::RGB32_FLOAT)
-            .setOffset(offsetof(gs::Gaussian, color))
-            .setElementStride(sizeof(gs::Gaussian))
-            .setIsInstanced(true),
-
-        nvrhi::VertexAttributeDesc().setName("OPACITY")
-            .setFormat(nvrhi::Format::R32_FLOAT)
-            .setOffset(offsetof(gs::Gaussian, opacity))
-            .setElementStride(sizeof(gs::Gaussian))
-            .setIsInstanced(true)
-    };
-
-    nvrhi::InputLayoutHandle inputLayout = nvrhiDevice->createInputLayout(attrs, 5, vertexShader);
+    auto gpuSorter = std::make_unique<gs::GPUSorter>(nvrhiDevice, gaussianBuffer, static_cast<uint32_t>(gaussians.size()));
 
     PushConstant pc;
 
     nvrhi::BindingLayoutDesc layoutDesc;
     layoutDesc.visibility = nvrhi::ShaderType::Vertex;
+    layoutDesc.bindingOffsets = nvrhi::VulkanBindingOffsets()
+        .setShaderResourceOffset(0)
+        .setSamplerOffset(0)
+        .setConstantBufferOffset(0)
+        .setUnorderedAccessViewOffset(0);
     layoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(PushConstant)));
+    layoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0));
+    layoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1));
     nvrhi::BindingLayoutHandle bindingLayout = nvrhiDevice->createBindingLayout(layoutDesc);
 
     nvrhi::BindingSetDesc setDesc;
     setDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(PushConstant)));
+    setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, gaussianBuffer));
+    setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, gpuSorter->GetSortedIndicesBuffer()));
     nvrhi::BindingSetHandle bindingSet = nvrhiDevice->createBindingSet(setDesc, bindingLayout);
 
     nvrhi::GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.VS = vertexShader;
     pipelineDesc.PS = fragmentShader;
-    pipelineDesc.inputLayout = inputLayout;
+    pipelineDesc.inputLayout = nullptr;
     pipelineDesc.primType = nvrhi::PrimitiveType::TriangleStrip;
     pipelineDesc.addBindingLayout(bindingLayout);
     pipelineDesc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
@@ -125,28 +120,7 @@ int main(int argc, char* argv[])
 
     nvrhi::GraphicsPipelineHandle graphicsPipeline = nvrhiDevice->createGraphicsPipeline(pipelineDesc, swapchain.GetFramebuffer(0)->getFramebufferInfo());
 
-    nvrhi::BufferDesc vbDesc;
-    vbDesc.byteSize = gaussians.size() * sizeof(gs::Gaussian);
-    vbDesc.isVertexBuffer = true;
-    vbDesc.initialState = nvrhi::ResourceStates::VertexBuffer;
-    vbDesc.keepInitialState = true;
-    nvrhi::BufferHandle vertexBuffer = nvrhiDevice->createBuffer(vbDesc);
-
-    {
-        nvrhi::CommandListHandle uploadCmd = nvrhiDevice->createCommandList();
-        uploadCmd->open();
-        uploadCmd->writeBuffer(vertexBuffer, gaussians.data(), vbDesc.byteSize);
-        uploadCmd->close();
-        nvrhiDevice->executeCommandList(uploadCmd);
-        nvrhiDevice->waitForIdle();
-    }
-
     float lastTime = (float)glfwGetTime();
-
-    std::vector<gs::Gaussian> sortedGaussians(gaussians.size());
-    std::vector<uint32_t> order(gaussians.size());
-    std::vector<float> depths(gaussians.size());
-    std::iota(order.begin(), order.end(), 0);
 
     while (!window.ShouldClose())
     {
@@ -164,8 +138,6 @@ int main(int argc, char* argv[])
 
         auto* cmd = renderer.GetCommandList();
         nvrhi::IFramebuffer* currentFB = renderer.GetCurrentFramebuffer();
-        nvrhi::utils::ClearColorAttachment(cmd, currentFB, 0, nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
-        nvrhi::utils::ClearDepthStencilAttachment(cmd, currentFB, 1.0f, 0);
 
         static float speed = 1.0f;
         static float scale = 1.0f;
@@ -191,39 +163,27 @@ int main(int argc, char* argv[])
         pc.viewport = glm::vec2(static_cast<float>(extent.width), static_cast<float>(extent.height));
         pc.scaleMod = gaussianScale;
 
-        glm::vec3 row2 = glm::vec3(modelView[0][2], modelView[1][2], modelView[2][2]);
-        float tz = modelView[3][2];
+        if (!gaussians.empty())
+            gpuSorter->Sort(cmd, modelView);
 
-        for (size_t i = 0; i < gaussians.size(); ++i)
+        nvrhi::utils::ClearColorAttachment(cmd, currentFB, 0, nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
+        nvrhi::utils::ClearDepthStencilAttachment(cmd, currentFB, 1.0f, 0);
+
+        if (!gaussians.empty())
         {
-            const float* p = gaussians[i].pos;
-            depths[i] = row2.x * p[0] + row2.y * p[1] + row2.z * p[2] + tz;
+            nvrhi::GraphicsState state;
+            state.pipeline = graphicsPipeline;
+            state.framebuffer = currentFB;
+            state.addBindingSet(bindingSet);
+            state.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(extent.width), static_cast<float>(extent.height)));
+            cmd->setGraphicsState(state);
+            cmd->setPushConstants(&pc, sizeof(PushConstant));
+
+            nvrhi::DrawArguments drawArgs;
+            drawArgs.vertexCount = 4;
+            drawArgs.instanceCount = static_cast<uint32_t>(gaussians.size());
+            cmd->draw(drawArgs);
         }
-
-        std::sort(order.begin(), order.end(),
-            [&](uint32_t a, uint32_t b) { return depths[a] < depths[b]; });
-
-        for (size_t i = 0; i < order.size(); ++i)
-            sortedGaussians[i] = gaussians[order[i]];
-
-        nvrhi::GraphicsState state;
-        state.pipeline = graphicsPipeline;
-        state.framebuffer = currentFB;
-        state.addBindingSet(bindingSet);
-        state.addVertexBuffer(nvrhi::VertexBufferBinding()
-            .setBuffer(vertexBuffer)
-            .setOffset(0)
-            .setSlot(0));
-        
-        state.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(extent.width), static_cast<float>(extent.height)));
-        cmd->writeBuffer(vertexBuffer, sortedGaussians.data(), vbDesc.byteSize);
-        cmd->setGraphicsState(state);
-        cmd->setPushConstants(&pc, sizeof(PushConstant));
-
-        nvrhi::DrawArguments drawArgs;
-        drawArgs.vertexCount = 4;
-        drawArgs.instanceCount = static_cast<uint32_t>(gaussians.size());
-        cmd->draw(drawArgs);
 
         imguiRenderer.Render(cmd, currentFB);
 
@@ -231,11 +191,11 @@ int main(int argc, char* argv[])
     }
 
     device.waitIdle();
+    gpuSorter.reset();
     graphicsPipeline = nullptr;
     fragmentShader = nullptr;
     vertexShader = nullptr;
-    vertexBuffer = nullptr;
+    gaussianBuffer = nullptr;
     bindingSet = nullptr;
     bindingLayout = nullptr;
-    inputLayout = nullptr;
 }

@@ -1,10 +1,32 @@
 #version 450
 
-layout(location = 0) in vec3 inPos;
-layout(location = 1) in vec3 inScale;
-layout(location = 2) in vec4 inRot;
-layout(location = 3) in vec3 inColor;
-layout(location = 4) in float inOpacity;
+struct Gaussian
+{
+    float px;
+    float py;
+    float pz;
+    float sx;
+    float sy;
+    float sz;
+    float rw;
+    float rx;
+    float ry;
+    float rz;
+    float cr;
+    float cg;
+    float cb;
+    float opacity;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer GaussiansBuf
+{
+    Gaussian gaussians[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer IndicesBuf
+{
+    uint sortedIndices[];
+};
 
 layout(push_constant) uniform PC
 {
@@ -19,6 +41,15 @@ layout(location = 1) out vec2 vUV;
 
 void main()
 {
+    uint idx = sortedIndices[gl_InstanceIndex];
+    Gaussian g = gaussians[idx];
+
+    vec3 inPos = vec3(g.px, g.py, g.pz);
+    vec3 inScale = vec3(g.sx, g.sy, g.sz);
+    vec4 inRot = vec4(g.rw, g.rx, g.ry, g.rz);
+    vec3 inColor = vec3(g.cr, g.cg, g.cb);
+    float inOpacity = g.opacity;
+
     vec4 viewPos = pc.modelView * vec4(inPos, 1.0);
     if (viewPos.z > -0.1)
     {

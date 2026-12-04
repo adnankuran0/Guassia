@@ -1,0 +1,99 @@
+#version 450
+
+layout(local_size_x = 256) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer KeysInBuf
+{
+    uint keysIn[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer ValsInBuf
+{
+    uint valsIn[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer HistBuf
+{
+    uint histograms[];
+};
+
+layout(std430, set = 0, binding = 3) writeonly buffer KeysOutBuf
+{
+    uint keysOut[];
+};
+
+layout(std430, set = 0, binding = 4) writeonly buffer ValsOutBuf
+{
+    uint valsOut[];
+};
+
+layout(push_constant) uniform PC
+{
+    uint count;
+    uint numBlocks;
+    uint shift;
+} pc;
+
+shared uvec4 sLow[256];
+shared uvec4 sHigh[256];
+
+void main()
+{
+    uint lid = gl_LocalInvocationID.x;
+    uint gid = gl_GlobalInvocationID.x;
+    bool valid = gid < pc.count;
+
+    uint key = 0u;
+    uint val = 0u;
+    uint digit = 0u;
+    uvec4 low = uvec4(0u);
+    uvec4 high = uvec4(0u);
+
+    if (valid)
+    {
+        key = keysIn[gid];
+        val = valsIn[gid];
+        digit = (key >> pc.shift) & 0xFu;
+        uint b = ((digit & 1u) == 0u) ? 1u : 0x10000u;
+        uint pair = digit >> 1u;
+        low = uvec4(pair == 0u ? b : 0u, pair == 1u ? b : 0u, pair == 2u ? b : 0u, pair == 3u ? b : 0u);
+        high = uvec4(pair == 4u ? b : 0u, pair == 5u ? b : 0u, pair == 6u ? b : 0u, pair == 7u ? b : 0u);
+    }
+
+    sLow[lid] = low;
+    sHigh[lid] = high;
+    barrier();
+
+    for (uint offset = 1u; offset < 256u; offset <<= 1u)
+    {
+        uvec4 addLow = uvec4(0u);
+        uvec4 addHigh = uvec4(0u);
+        if (lid >= offset)
+        {
+            addLow = sLow[lid - offset];
+            addHigh = sHigh[lid - offset];
+        }
+        barrier();
+        low += addLow;
+        high += addHigh;
+        sLow[lid] = low;
+        sHigh[lid] = high;
+        barrier();
+    }
+
+    if (valid)
+    {
+        uint pair = digit >> 1u;
+        uint packed = (pair == 0u) ? low.x :
+                      (pair == 1u) ? low.y :
+                      (pair == 2u) ? low.z :
+                      (pair == 3u) ? low.w :
+                      (pair == 4u) ? high.x :
+                      (pair == 5u) ? high.y :
+                      (pair == 6u) ? high.z : high.w;
+        uint localRank = (((digit & 1u) == 0u) ? (packed & 0xFFFFu) : (packed >> 16u)) - 1u;
+        uint dst = histograms[digit * pc.numBlocks + gl_WorkGroupID.x] + localRank;
+        keysOut[dst] = key;
+        valsOut[dst] = val;
+    }
+}

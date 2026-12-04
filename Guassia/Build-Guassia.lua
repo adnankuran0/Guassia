@@ -9,6 +9,7 @@ project "Guassia"
        "Source/**.cpp",
        "Source/Shaders/**.vert",
        "Source/Shaders/**.frag",
+       "Source/Shaders/**.comp",
    }
 
     includedirs
