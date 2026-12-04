@@ -28,16 +28,94 @@ layout(std430, set = 0, binding = 1) readonly buffer IndicesBuf
     uint sortedIndices[];
 };
 
+layout(std430, set = 0, binding = 2) readonly buffer SHBuf
+{
+    float sh[];
+};
+
 layout(push_constant) uniform PC
 {
     mat4 modelView;
     vec4 proj;
+    vec4 camPos;
     vec2 viewport;
     float scaleMod;
+    int shDegree;
 } pc;
 
 layout(location = 0) out vec4 vColor;
 layout(location = 1) out vec2 vUV;
+
+const float SH_C1 = 0.4886025119029199;
+const float SH_C2[5] = float[5](
+    1.0925484305920792,
+    -1.0925484305920792,
+    0.31539156525252005,
+    -1.0925484305920792,
+    0.5462742152960396
+);
+const float SH_C3[7] = float[7](
+    -0.5900435899266435,
+    2.890611442640554,
+    -0.4570457994644658,
+    0.3731763325901154,
+    -0.4570457994644658,
+    1.445305721320277,
+    -0.5900435899266435
+);
+
+vec3 getSH(uint base, uint k)
+{
+    uint o = base + k * 3u;
+    return vec3(sh[o], sh[o + 1u], sh[o + 2u]);
+}
+
+vec3 evalSH(uint idx, vec3 baseColor, vec3 dir)
+{
+    vec3 color = baseColor;
+    if (pc.shDegree >= 1)
+    {
+        uint base = idx * 45u;
+        float x = dir.x;
+        float y = dir.y;
+        float z = dir.z;
+
+        color = color
+            - SH_C1 * y * getSH(base, 0u)
+            + SH_C1 * z * getSH(base, 1u)
+            - SH_C1 * x * getSH(base, 2u);
+
+        if (pc.shDegree >= 2)
+        {
+            float xx = x * x;
+            float yy = y * y;
+            float zz = z * z;
+            float xy = x * y;
+            float yz = y * z;
+            float xz = x * z;
+
+            color = color
+                + SH_C2[0] * xy * getSH(base, 3u)
+                + SH_C2[1] * yz * getSH(base, 4u)
+                + SH_C2[2] * (2.0 * zz - xx - yy) * getSH(base, 5u)
+                + SH_C2[3] * xz * getSH(base, 6u)
+                + SH_C2[4] * (xx - yy) * getSH(base, 7u);
+
+            if (pc.shDegree >= 3)
+            {
+                color = color
+                    + SH_C3[0] * y * (3.0 * xx - yy) * getSH(base, 8u)
+                    + SH_C3[1] * xy * z * getSH(base, 9u)
+                    + SH_C3[2] * y * (4.0 * zz - xx - yy) * getSH(base, 10u)
+                    + SH_C3[3] * z * (2.0 * zz - 3.0 * xx - 3.0 * yy) * getSH(base, 11u)
+                    + SH_C3[4] * x * (4.0 * zz - xx - yy) * getSH(base, 12u)
+                    + SH_C3[5] * z * (xx - yy) * getSH(base, 13u)
+                    + SH_C3[6] * x * (xx - 3.0 * yy) * getSH(base, 14u);
+            }
+        }
+    }
+    return clamp(color, 0.0, 1.0);
+}
 
 void main()
 {
@@ -121,7 +199,11 @@ void main()
         -viewPos.z
     );
 
+    vec3 diff = inPos - pc.camPos.xyz;
+    float d2 = dot(diff, diff);
+    vec3 dir = (d2 > 1e-12) ? diff * inversesqrt(d2) : vec3(0.0, 0.0, 1.0);
+
     gl_Position = vec4(clip.xy / clip.w + ndcOffset, clip.z / clip.w, 1.0);
     vUV = c;
-    vColor = vec4(clamp(inColor, 0.0, 1.0), inOpacity);
+    vColor = vec4(evalSH(idx, inColor, dir), inOpacity);
 }

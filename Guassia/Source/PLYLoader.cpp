@@ -2,13 +2,15 @@
 #define TINYPLY_IMPLEMENTATION
 #include "tinyply.h"
 #include <fstream>
+#include <cmath>
+#include <stdexcept>
 
 using namespace gs;
 
-std::vector<Gaussian> PLYLoader::LoadGaussianData(const std::string& path)
+GaussianScene PLYLoader::LoadGaussianData(const std::string& path)
 {
 	std::ifstream ss(path, std::ios::binary);
-	if (ss.fail()) 
+	if (ss.fail())
 	{
 		throw std::runtime_error("Cant open file: " + path);
 	}
@@ -23,15 +25,26 @@ std::vector<Gaussian> PLYLoader::LoadGaussianData(const std::string& path)
 	rot = file.request_properties_from_element("vertex", { "rot_0", "rot_1", "rot_2", "rot_3" });
 	opacity = file.request_properties_from_element("vertex", { "opacity" });
 	f_dc = file.request_properties_from_element("vertex", { "f_dc_0", "f_dc_1", "f_dc_2" });
-	try 
+
+	int shDegree = 0;
+	int restPerChannel = 0;
+	const int candidates[3][2] = { { 3, 15 }, { 2, 8 }, { 1, 3 } };
+	for (const auto& cand : candidates)
 	{
-		std::vector<std::string> rest_names;
-		for (int i = 0; i < 45; ++i) rest_names.push_back("f_rest_" + std::to_string(i));
-		f_rest = file.request_properties_from_element("vertex", rest_names);
-	}
-	catch (const std::exception&) 
-	{
-		// use f_dc
+		try
+		{
+			std::vector<std::string> rest_names;
+			rest_names.reserve(cand[1] * 3);
+			for (int i = 0; i < cand[1] * 3; ++i)
+				rest_names.push_back("f_rest_" + std::to_string(i));
+			f_rest = file.request_properties_from_element("vertex", rest_names);
+			shDegree = cand[0];
+			restPerChannel = cand[1];
+			break;
+		}
+		catch (const std::exception&)
+		{
+		}
 	}
 
 	file.read(ss);
@@ -44,21 +57,23 @@ std::vector<Gaussian> PLYLoader::LoadGaussianData(const std::string& path)
 	const float* p_dc = reinterpret_cast<const float*>(f_dc->buffer.get());
 
 	constexpr float SH_C0 = 0.28209479177387814f;
-	std::vector<Gaussian> gaussians(count);
+	GaussianScene scene;
+	scene.shDegree = shDegree;
+	scene.gaussians.resize(count);
+	scene.sh.resize(count);
 
-	for (size_t i = 0; i < count; ++i) {
-		Gaussian& g = gaussians[i];
+	for (size_t i = 0; i < count; ++i)
+	{
+		Gaussian& g = scene.gaussians[i];
 
 		g.pos[0] = p_pos[i * 3];
 		g.pos[1] = p_pos[i * 3 + 1];
 		g.pos[2] = p_pos[i * 3 + 2];
 
-		// Scales are stored in logarithmic space, so convert them to positive extents
 		g.scale[0] = std::exp(p_scale[i * 3]);
 		g.scale[1] = std::exp(p_scale[i * 3 + 1]);
 		g.scale[2] = std::exp(p_scale[i * 3 + 2]);
 
-		// Normalize quaternion rot
 		float qw = p_rot[i * 4];
 		float qx = p_rot[i * 4 + 1];
 		float qy = p_rot[i * 4 + 2];
@@ -69,7 +84,6 @@ std::vector<Gaussian> PLYLoader::LoadGaussianData(const std::string& path)
 		g.rot[2] = qy * inv_len;
 		g.rot[3] = qz * inv_len;
 
-		// normalize optacity to 0 - 1 range with sigmoid func
 		g.opacity = 1.0f / (1.0f + std::exp(-p_opac[i]));
 
 		g.color[0] = 0.5f + SH_C0 * p_dc[i * 3];
@@ -77,5 +91,22 @@ std::vector<Gaussian> PLYLoader::LoadGaussianData(const std::string& path)
 		g.color[2] = 0.5f + SH_C0 * p_dc[i * 3 + 2];
 	}
 
-	return gaussians;
+	if (restPerChannel > 0 && f_rest)
+	{
+		const float* p_rest = reinterpret_cast<const float*>(f_rest->buffer.get());
+		const size_t restStride = static_cast<size_t>(restPerChannel) * 3;
+		for (size_t i = 0; i < count; ++i)
+		{
+			const float* src = p_rest + i * restStride;
+			float* dst = scene.sh[i].c;
+			for (int j = 0; j < restPerChannel; ++j)
+			{
+				dst[j * 3 + 0] = src[j];
+				dst[j * 3 + 1] = src[restPerChannel + j];
+				dst[j * 3 + 2] = src[restPerChannel * 2 + j];
+			}
+		}
+	}
+
+	return scene;
 }

@@ -28,7 +28,7 @@ private:
 	float m_Pitch = 0.0f;
 	float m_FOV = 60.0f;
 	float m_NearPlane = 0.1f;
-	float m_FarPlane = 100.0f;
+	float m_FarPlane = 1000.0f;
 };
 
 }

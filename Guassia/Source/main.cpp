@@ -25,8 +25,10 @@ struct PushConstant
 {
     glm::mat4 modelView;
     glm::vec4 proj;
+    glm::vec4 camPos;
     glm::vec2 viewport;
     float scaleMod = 1.0f;
+    int shDegree = 3;
 };
 
 int main(int argc, char* argv[])
@@ -49,7 +51,9 @@ int main(int argc, char* argv[])
     gs::CameraController cameraController(camera,window);
     gs::PLYLoader plyLoader;
 
-    auto gaussians = plyLoader.LoadGaussianData(plyFilePath);
+    auto scene = plyLoader.LoadGaussianData(plyFilePath);
+    const auto& gaussians = scene.gaussians;
+    const auto& shData = scene.sh;
 
     auto device = context.GetDevice();
     auto nvrhiDevice = context.GetNVRHIDevice();
@@ -65,11 +69,19 @@ int main(int argc, char* argv[])
     gbDesc.keepInitialState = true;
     nvrhi::BufferHandle gaussianBuffer = nvrhiDevice->createBuffer(gbDesc);
 
+    nvrhi::BufferDesc shDesc;
+    shDesc.byteSize = std::max<size_t>(1, shData.size()) * sizeof(gs::SHData);
+    shDesc.structStride = sizeof(float);
+    shDesc.initialState = nvrhi::ResourceStates::ShaderResource;
+    shDesc.keepInitialState = true;
+    nvrhi::BufferHandle shBuffer = nvrhiDevice->createBuffer(shDesc);
+
     if (!gaussians.empty())
     {
         nvrhi::CommandListHandle uploadCmd = nvrhiDevice->createCommandList();
         uploadCmd->open();
         uploadCmd->writeBuffer(gaussianBuffer, gaussians.data(), gaussians.size() * sizeof(gs::Gaussian));
+        uploadCmd->writeBuffer(shBuffer, shData.data(), shData.size() * sizeof(gs::SHData));
         uploadCmd->close();
         nvrhiDevice->executeCommandList(uploadCmd);
         nvrhiDevice->waitForIdle();
@@ -89,12 +101,14 @@ int main(int argc, char* argv[])
     layoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(PushConstant)));
     layoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0));
     layoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1));
+    layoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(2));
     nvrhi::BindingLayoutHandle bindingLayout = nvrhiDevice->createBindingLayout(layoutDesc);
 
     nvrhi::BindingSetDesc setDesc;
     setDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(PushConstant)));
     setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, gaussianBuffer));
     setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, gpuSorter->GetSortedIndicesBuffer()));
+    setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, shBuffer));
     nvrhi::BindingSetHandle bindingSet = nvrhiDevice->createBindingSet(setDesc, bindingLayout);
 
     nvrhi::GraphicsPipelineDesc pipelineDesc;
@@ -142,12 +156,15 @@ int main(int argc, char* argv[])
         static float speed = 1.0f;
         static float scale = 1.0f;
         static float gaussianScale = 1.0f;
+        static int shDegree = scene.shDegree;
 
         ImGui::Text("Gaussian count %zu", gaussians.size());
         ImGui::Text("FPS: %.1f (%.2f ms)", 1.0f / deltaTime, deltaTime * 1000.0f);
         ImGui::SliderFloat("Model Rotation Speed", &speed, 0.0f, 10.0f);
         ImGui::SliderFloat("Model Scale", &scale, 0.01f, 20.0f);
         ImGui::SliderFloat("Gaussian Scale", &gaussianScale, 0.1f, 5.0f);
+        if (scene.shDegree > 0)
+            ImGui::SliderInt("SH Degree", &shDegree, 0, scene.shDegree);
 
         float t = (float)glfwGetTime();
         glm::mat4 model = glm::rotate(glm::mat4(1.0f), t * speed, glm::vec3(0.0f, 1.0f, 0.0f));
@@ -157,11 +174,14 @@ int main(int argc, char* argv[])
         float aspect = (float)extent.width / (float)extent.height;
         glm::mat4 modelView = camera.View() * model;
         glm::mat4 proj = camera.Proj(aspect);
+        glm::vec3 camPosLocal = glm::vec3(glm::inverse(model) * glm::vec4(camera.GetPosition(), 1.0f));
 
         pc.modelView = modelView;
         pc.proj = glm::vec4(proj[0][0], proj[1][1], proj[2][2], proj[3][2]);
+        pc.camPos = glm::vec4(camPosLocal, 0.0f);
         pc.viewport = glm::vec2(static_cast<float>(extent.width), static_cast<float>(extent.height));
         pc.scaleMod = gaussianScale;
+        pc.shDegree = shDegree;
 
         if (!gaussians.empty())
             gpuSorter->Sort(cmd, modelView);
@@ -195,6 +215,7 @@ int main(int argc, char* argv[])
     graphicsPipeline = nullptr;
     fragmentShader = nullptr;
     vertexShader = nullptr;
+    shBuffer = nullptr;
     gaussianBuffer = nullptr;
     bindingSet = nullptr;
     bindingLayout = nullptr;
