@@ -114,7 +114,7 @@ vec3 evalSH(uint idx, vec3 baseColor, vec3 dir)
             }
         }
     }
-    return clamp(color, 0.0, 1.0);
+    return max(color, 0.0);
 }
 
 void main()
@@ -170,21 +170,35 @@ void main()
     );
 
     mat3x2 A = J * T;
-    float a = A[0].x * A[0].x + A[1].x * A[1].x + A[2].x * A[2].x + 0.3;
+    float a0 = A[0].x * A[0].x + A[1].x * A[1].x + A[2].x * A[2].x;
     float b = A[0].x * A[0].y + A[1].x * A[1].y + A[2].x * A[2].y;
-    float d = A[0].y * A[0].y + A[1].y * A[1].y + A[2].y * A[2].y + 0.3;
+    float d0 = A[0].y * A[0].y + A[1].y * A[1].y + A[2].y * A[2].y;
+
+    float detOrig = max(0.0, a0 * d0 - b * b);
+    float a = a0 + 0.3;
+    float d = d0 + 0.3;
+    float detBlur = max(1e-6, a * d - b * b);
+    float effOpacity = inOpacity * sqrt(clamp(detOrig / detBlur, 0.0, 1.0));
+    if (effOpacity < 1.0 / 255.0)
+    {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        vColor = vec4(0.0);
+        vUV = vec2(0.0);
+        return;
+    }
 
     float mid = 0.5 * (a + d);
     float halfDiff = 0.5 * (a - d);
     float disc = sqrt(max(1e-6, halfDiff * halfDiff + b * b));
-    float lambda1 = mid + disc;
-    float lambda2 = max(0.1, mid - disc);
+    float lambda2 = max(0.3, mid - disc);
+    float lambda1 = max(lambda2, mid + disc);
 
     vec2 axis1 = normalize((halfDiff >= 0.0) ? vec2(halfDiff + disc, b) : vec2(b, disc - halfDiff));
     vec2 axis2 = vec2(-axis1.y, axis1.x);
 
-    float r1 = min(3.0 * sqrt(lambda1), 2048.0);
-    float r2 = min(3.0 * sqrt(lambda2), 2048.0);
+    float maxRadius = max(pc.viewport.x, pc.viewport.y) * 0.5;
+    float r2 = min(3.0 * sqrt(lambda2), maxRadius);
+    float r1 = min(3.0 * sqrt(lambda1), min(maxRadius, r2 * 12.0));
 
     const vec2 corners[4] = vec2[](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0));
     vec2 c = corners[gl_VertexIndex];
@@ -205,5 +219,5 @@ void main()
 
     gl_Position = vec4(clip.xy / clip.w + ndcOffset, clip.z / clip.w, 1.0);
     vUV = c;
-    vColor = vec4(evalSH(idx, inColor, dir), inOpacity);
+    vColor = vec4(evalSH(idx, inColor, dir), effOpacity);
 }

@@ -78,11 +78,22 @@ GaussianScene PLYLoader::LoadGaussianData(const std::string& path)
 		float qx = p_rot[i * 4 + 1];
 		float qy = p_rot[i * 4 + 2];
 		float qz = p_rot[i * 4 + 3];
-		float inv_len = 1.0f / std::sqrt(qw * qw + qx * qx + qy * qy + qz * qz);
-		g.rot[0] = qw * inv_len;
-		g.rot[1] = qx * inv_len;
-		g.rot[2] = qy * inv_len;
-		g.rot[3] = qz * inv_len;
+		float len = std::sqrt(qw * qw + qx * qx + qy * qy + qz * qz);
+		if (len > 1e-8f)
+		{
+			float inv_len = 1.0f / len;
+			g.rot[0] = qw * inv_len;
+			g.rot[1] = qx * inv_len;
+			g.rot[2] = qy * inv_len;
+			g.rot[3] = qz * inv_len;
+		}
+		else
+		{
+			g.rot[0] = 1.0f;
+			g.rot[1] = 0.0f;
+			g.rot[2] = 0.0f;
+			g.rot[3] = 0.0f;
+		}
 
 		g.opacity = 1.0f / (1.0f + std::exp(-p_opac[i]));
 

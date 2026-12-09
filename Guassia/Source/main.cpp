@@ -61,6 +61,8 @@ int main(int argc, char* argv[])
     std::filesystem::path shaderDir = gs::utils::GetExecutableDir() / "Shaders";
     nvrhi::ShaderHandle vertexShader = gs::utils::LoadShader(nvrhiDevice, shaderDir / "cube.vert.spv", nvrhi::ShaderType::Vertex);
     nvrhi::ShaderHandle fragmentShader = gs::utils::LoadShader(nvrhiDevice, shaderDir / "cube.frag.spv", nvrhi::ShaderType::Pixel);
+    nvrhi::ShaderHandle blitVS = gs::utils::LoadShader(nvrhiDevice, shaderDir / "blit.vert.spv", nvrhi::ShaderType::Vertex);
+    nvrhi::ShaderHandle blitPS = gs::utils::LoadShader(nvrhiDevice, shaderDir / "blit.frag.spv", nvrhi::ShaderType::Pixel);
 
     nvrhi::BufferDesc gbDesc;
     gbDesc.byteSize = std::max<size_t>(1, gaussians.size()) * sizeof(gs::Gaussian);
@@ -91,13 +93,15 @@ int main(int argc, char* argv[])
 
     PushConstant pc;
 
-    nvrhi::BindingLayoutDesc layoutDesc;
-    layoutDesc.visibility = nvrhi::ShaderType::Vertex;
-    layoutDesc.bindingOffsets = nvrhi::VulkanBindingOffsets()
+    nvrhi::VulkanBindingOffsets zeroOffsets = nvrhi::VulkanBindingOffsets()
         .setShaderResourceOffset(0)
         .setSamplerOffset(0)
         .setConstantBufferOffset(0)
         .setUnorderedAccessViewOffset(0);
+
+    nvrhi::BindingLayoutDesc layoutDesc;
+    layoutDesc.visibility = nvrhi::ShaderType::Vertex;
+    layoutDesc.bindingOffsets = zeroOffsets;
     layoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(PushConstant)));
     layoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0));
     layoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1));
@@ -110,6 +114,62 @@ int main(int argc, char* argv[])
     setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, gpuSorter->GetSortedIndicesBuffer()));
     setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, shBuffer));
     nvrhi::BindingSetHandle bindingSet = nvrhiDevice->createBindingSet(setDesc, bindingLayout);
+
+    nvrhi::SamplerDesc samplerDesc;
+    samplerDesc.addressU = nvrhi::SamplerAddressMode::Clamp;
+    samplerDesc.addressV = nvrhi::SamplerAddressMode::Clamp;
+    samplerDesc.addressW = nvrhi::SamplerAddressMode::Clamp;
+    samplerDesc.minFilter = true;
+    samplerDesc.magFilter = true;
+    nvrhi::SamplerHandle blitSampler = nvrhiDevice->createSampler(samplerDesc);
+
+    nvrhi::BindingLayoutDesc blitLayoutDesc;
+    blitLayoutDesc.visibility = nvrhi::ShaderType::Pixel;
+    blitLayoutDesc.bindingOffsets = zeroOffsets;
+    blitLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
+    blitLayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(1));
+    nvrhi::BindingLayoutHandle blitBindingLayout = nvrhiDevice->createBindingLayout(blitLayoutDesc);
+
+    uint32_t hdrWidth = 0;
+    uint32_t hdrHeight = 0;
+    nvrhi::ITexture* hdrDepth = nullptr;
+    nvrhi::TextureHandle hdrColor;
+    nvrhi::FramebufferHandle hdrFramebuffer;
+    nvrhi::BindingSetHandle blitBindingSet;
+
+    auto createHdrTarget = [&](uint32_t w, uint32_t h)
+    {
+        if (hdrWidth != 0)
+            device.waitIdle();
+
+        hdrWidth = w;
+        hdrHeight = h;
+        nvrhi::TextureHandle depthTex = swapchain.GetDepthTexture();
+        hdrDepth = depthTex.Get();
+
+        nvrhi::TextureDesc hdrDesc;
+        hdrDesc.width = w;
+        hdrDesc.height = h;
+        hdrDesc.format = nvrhi::Format::RGBA16_FLOAT;
+        hdrDesc.isRenderTarget = true;
+        hdrDesc.initialState = nvrhi::ResourceStates::RenderTarget;
+        hdrDesc.keepInitialState = true;
+        hdrDesc.setClearValue(nvrhi::Color(0.0f, 0.0f, 0.0f, 0.0f)).setUseClearValue(true);
+        hdrColor = nvrhiDevice->createTexture(hdrDesc);
+
+        nvrhi::FramebufferDesc fbDesc;
+        fbDesc.addColorAttachment(hdrColor);
+        fbDesc.setDepthAttachment(depthTex);
+        hdrFramebuffer = nvrhiDevice->createFramebuffer(fbDesc);
+
+        nvrhi::BindingSetDesc blitSetDesc;
+        blitSetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, hdrColor));
+        blitSetDesc.addItem(nvrhi::BindingSetItem::Sampler(1, blitSampler));
+        blitBindingSet = nvrhiDevice->createBindingSet(blitSetDesc, blitBindingLayout);
+    };
+
+    auto initExtent = swapchain.GetExtent();
+    createHdrTarget(initExtent.width, initExtent.height);
 
     nvrhi::GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.VS = vertexShader;
@@ -125,14 +185,27 @@ int main(int argc, char* argv[])
 
     auto& rt = pipelineDesc.renderState.blendState.targets[0];
     rt.blendEnable = true;
-    rt.srcBlend = nvrhi::BlendFactor::SrcAlpha;
+    rt.srcBlend = nvrhi::BlendFactor::One;
     rt.destBlend = nvrhi::BlendFactor::InvSrcAlpha;
     rt.blendOp = nvrhi::BlendOp::Add;
     rt.srcBlendAlpha = nvrhi::BlendFactor::One;
     rt.destBlendAlpha = nvrhi::BlendFactor::InvSrcAlpha;
     rt.blendOpAlpha = nvrhi::BlendOp::Add;
 
-    nvrhi::GraphicsPipelineHandle graphicsPipeline = nvrhiDevice->createGraphicsPipeline(pipelineDesc, swapchain.GetFramebuffer(0)->getFramebufferInfo());
+    nvrhi::GraphicsPipelineHandle graphicsPipeline = nvrhiDevice->createGraphicsPipeline(pipelineDesc, hdrFramebuffer->getFramebufferInfo());
+
+    nvrhi::GraphicsPipelineDesc blitPipeDesc;
+    blitPipeDesc.VS = blitVS;
+    blitPipeDesc.PS = blitPS;
+    blitPipeDesc.inputLayout = nullptr;
+    blitPipeDesc.primType = nvrhi::PrimitiveType::TriangleList;
+    blitPipeDesc.addBindingLayout(blitBindingLayout);
+    blitPipeDesc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+    blitPipeDesc.renderState.depthStencilState.depthTestEnable = false;
+    blitPipeDesc.renderState.depthStencilState.depthWriteEnable = false;
+    blitPipeDesc.renderState.blendState.targets[0].blendEnable = false;
+
+    nvrhi::GraphicsPipelineHandle blitPipeline = nvrhiDevice->createGraphicsPipeline(blitPipeDesc, swapchain.GetFramebuffer(0)->getFramebufferInfo());
 
     float lastTime = (float)glfwGetTime();
 
@@ -149,6 +222,10 @@ int main(int argc, char* argv[])
         if (!renderer.BeginFrame(window))
             continue;
         imguiRenderer.BeginFrame();
+
+        auto extent = swapchain.GetExtent();
+        if (extent.width != hdrWidth || extent.height != hdrHeight || hdrDepth != swapchain.GetDepthTexture().Get())
+            createHdrTarget(extent.width, extent.height);
 
         auto* cmd = renderer.GetCommandList();
         nvrhi::IFramebuffer* currentFB = renderer.GetCurrentFramebuffer();
@@ -170,7 +247,6 @@ int main(int argc, char* argv[])
         glm::mat4 model = glm::rotate(glm::mat4(1.0f), t * speed, glm::vec3(0.0f, 1.0f, 0.0f));
         model = glm::scale(model, glm::vec3(scale));
 
-        auto extent = swapchain.GetExtent();
         float aspect = (float)extent.width / (float)extent.height;
         glm::mat4 modelView = camera.View() * model;
         glm::mat4 proj = camera.Proj(aspect);
@@ -186,14 +262,14 @@ int main(int argc, char* argv[])
         if (!gaussians.empty())
             gpuSorter->Sort(cmd, modelView);
 
-        nvrhi::utils::ClearColorAttachment(cmd, currentFB, 0, nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
-        nvrhi::utils::ClearDepthStencilAttachment(cmd, currentFB, 1.0f, 0);
+        nvrhi::utils::ClearColorAttachment(cmd, hdrFramebuffer, 0, nvrhi::Color(0.0f, 0.0f, 0.0f, 0.0f));
+        nvrhi::utils::ClearDepthStencilAttachment(cmd, hdrFramebuffer, 1.0f, 0);
 
         if (!gaussians.empty())
         {
             nvrhi::GraphicsState state;
             state.pipeline = graphicsPipeline;
-            state.framebuffer = currentFB;
+            state.framebuffer = hdrFramebuffer;
             state.addBindingSet(bindingSet);
             state.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(extent.width), static_cast<float>(extent.height)));
             cmd->setGraphicsState(state);
@@ -205,6 +281,18 @@ int main(int argc, char* argv[])
             cmd->draw(drawArgs);
         }
 
+        nvrhi::GraphicsState blitState;
+        blitState.pipeline = blitPipeline;
+        blitState.framebuffer = currentFB;
+        blitState.addBindingSet(blitBindingSet);
+        blitState.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(extent.width), static_cast<float>(extent.height)));
+        cmd->setGraphicsState(blitState);
+
+        nvrhi::DrawArguments blitArgs;
+        blitArgs.vertexCount = 3;
+        blitArgs.instanceCount = 1;
+        cmd->draw(blitArgs);
+
         imguiRenderer.Render(cmd, currentFB);
 
         renderer.EndFrame();
@@ -212,7 +300,15 @@ int main(int argc, char* argv[])
 
     device.waitIdle();
     gpuSorter.reset();
+    blitPipeline = nullptr;
     graphicsPipeline = nullptr;
+    blitBindingSet = nullptr;
+    blitBindingLayout = nullptr;
+    blitSampler = nullptr;
+    hdrFramebuffer = nullptr;
+    hdrColor = nullptr;
+    blitPS = nullptr;
+    blitVS = nullptr;
     fragmentShader = nullptr;
     vertexShader = nullptr;
     shBuffer = nullptr;

@@ -9,8 +9,8 @@ void main()
     float r2 = dot(vUV, vUV);
     if (r2 > 1.0) discard;
 
-    float alpha = vColor.a * exp(-4.5 * r2);
+    float alpha = min(0.99, vColor.a * exp(-4.5 * r2));
     if (alpha < 1.0 / 255.0) discard;
 
-    outColor = vec4(vColor.rgb, alpha);
+    outColor = vec4(vColor.rgb * alpha, alpha);
 }
