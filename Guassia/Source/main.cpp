@@ -262,6 +262,8 @@ int main(int argc, char* argv[])
     auto* statsPanel = uiManager.RegisterPanel<gs::ui::StatsPanel>();
 
     float lastTime = (float)glfwGetTime();
+    glm::mat4 prevModelView(0.0f);
+    bool hasSorted = false;
 
     while (!window.ShouldClose())
     {
@@ -304,8 +306,12 @@ int main(int argc, char* argv[])
         pc.scaleMod = renderSettings.gaussianScale;
         pc.shDegree = renderSettings.shDegree;
 
-        if (!gaussians.empty())
+        if (!gaussians.empty() && (!hasSorted || modelView != prevModelView))
+        {
             gpuSorter->Sort(cmd, modelView);
+            prevModelView = modelView;
+            hasSorted = true;
+        }
 
         nvrhi::utils::ClearColorAttachment(cmd, hdrFramebuffer, 0, nvrhi::Color(0.0f, 0.0f, 0.0f, 0.0f));
         nvrhi::utils::ClearDepthStencilAttachment(cmd, hdrFramebuffer, 1.0f, 0);

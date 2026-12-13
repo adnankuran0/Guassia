@@ -196,9 +196,10 @@ void main()
     vec2 axis1 = normalize((halfDiff >= 0.0) ? vec2(halfDiff + disc, b) : vec2(b, disc - halfDiff));
     vec2 axis2 = vec2(-axis1.y, axis1.x);
 
+    float extent = min(3.0, sqrt(max(0.0, 2.0 * log(255.0 * effOpacity))));
     float maxRadius = max(pc.viewport.x, pc.viewport.y) * 0.5;
-    float r2 = min(3.0 * sqrt(lambda2), maxRadius);
-    float r1 = min(3.0 * sqrt(lambda1), min(maxRadius, r2 * 12.0));
+    float r2 = min(extent * sqrt(lambda2), maxRadius);
+    float r1 = min(extent * sqrt(lambda1), min(maxRadius, r2 * 12.0));
 
     const vec2 corners[4] = vec2[](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0));
     vec2 c = corners[gl_VertexIndex];
@@ -218,6 +219,6 @@ void main()
     vec3 dir = (d2 > 1e-12) ? diff * inversesqrt(d2) : vec3(0.0, 0.0, 1.0);
 
     gl_Position = vec4(clip.xy / clip.w + ndcOffset, clip.z / clip.w, 1.0);
-    vUV = c;
+    vUV = c * (extent / 3.0);
     vColor = vec4(evalSH(idx, inColor, dir), effOpacity);
 }
