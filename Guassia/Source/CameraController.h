@@ -9,7 +9,7 @@ class CameraController
 {
 public:
 	CameraController(Camera& camera, Window& window);
-	void OnUpdate(float dt);
+	void OnUpdate(float dt, bool allowNavigation = true);
 
 private:
 	void ScrollCallback(double xoffset, double yoffset);

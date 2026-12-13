@@ -10,13 +10,12 @@ CameraController::CameraController(Camera& camera, Window& window) : m_Camera(ca
     });
 }
 
-void CameraController::OnUpdate(float dt)
+void CameraController::OnUpdate(float dt, bool allowNavigation)
 {
     auto handle = m_Window.GetHandle();
-    if (!m_IsNavigating)
+    if (!m_IsNavigating && !allowNavigation)
     {
-        ImGuiIO& io = ImGui::GetIO();
-        if (io.WantCaptureMouse) return;
+        return;
     }
     bool isRightClickDown = glfwGetMouseButton(handle, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
     if (isRightClickDown)

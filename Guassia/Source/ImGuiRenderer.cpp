@@ -1,4 +1,5 @@
 #include "ImGuiRenderer.h"
+#include "UI/UITheme.h"
 #include <backends/imgui_impl_glfw.h>
 #include <filesystem>
 #include <Utils.h>
@@ -15,7 +16,15 @@ ImGuiRenderer::ImGuiRenderer(GraphicsContext& context, Window& window) : m_Conte
 {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    ImGui::StyleColorsDark();
+
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigDockingWithShift = false;
+    io.ConfigWindowsMoveFromTitleBarOnly = true;
+
+    ui::LoadFonts();
+    ui::ApplyModernDarkTheme();
 
     ImGui_ImplGlfw_InitForVulkan(window.GetHandle(), true);
     CreateFontTexture();
@@ -24,8 +33,40 @@ ImGuiRenderer::ImGuiRenderer(GraphicsContext& context, Window& window) : m_Conte
 
 ImGuiRenderer::~ImGuiRenderer()
 {
+    ClearTextureCache();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
+}
+
+void ImGuiRenderer::InvalidateTexture(nvrhi::ITexture* texture)
+{
+    if (texture)
+        m_TextureBindingSets.erase(texture);
+}
+
+void ImGuiRenderer::ClearTextureCache()
+{
+    m_TextureBindingSets.clear();
+}
+
+nvrhi::IBindingSet* ImGuiRenderer::GetOrCreateBindingSet(nvrhi::ITexture* texture)
+{
+    if (!texture || texture == m_FontTexture.Get())
+        return m_FontBindingSet.Get();
+
+    auto it = m_TextureBindingSets.find(texture);
+    if (it != m_TextureBindingSets.end())
+        return it->second.Get();
+
+    auto nvrhiDevice = m_Context.GetNVRHIDevice();
+    nvrhi::BindingSetDesc setDesc;
+    setDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(ImGuiPushConstants)));
+    setDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, texture));
+    setDesc.addItem(nvrhi::BindingSetItem::Sampler(0, m_FontSampler));
+    nvrhi::BindingSetHandle bindingSet = nvrhiDevice->createBindingSet(setDesc, m_BindingLayout);
+    auto* rawPtr = bindingSet.Get();
+    m_TextureBindingSets.emplace(texture, std::move(bindingSet));
+    return rawPtr;
 }
 
 void ImGuiRenderer::BeginFrame()
@@ -57,7 +98,6 @@ void ImGuiRenderer::Render(nvrhi::ICommandList* commandList, nvrhi::IFramebuffer
     nvrhi::GraphicsState state;
     state.pipeline = m_Pipeline;
     state.framebuffer = framebuffer;
-    state.addBindingSet(m_BindingSet);
     state.addVertexBuffer(nvrhi::VertexBufferBinding().setBuffer(m_VertexBuffer));
     state.indexBuffer = nvrhi::IndexBufferBinding()
         .setBuffer(m_IndexBuffer)
@@ -83,6 +123,9 @@ void ImGuiRenderer::Render(nvrhi::ICommandList* commandList, nvrhi::IFramebuffer
             int maxY = std::min((int)drawData->DisplaySize.y, (int)(pcmd->ClipRect.w - drawData->DisplayPos.y));
             if (maxX <= minX || maxY <= minY)
                 continue;
+
+            auto* tex = reinterpret_cast<nvrhi::ITexture*>(pcmd->GetTexID());
+            state.bindings = { GetOrCreateBindingSet(tex) };
             state.viewport.scissorRects = { nvrhi::Rect(minX, maxX, minY, maxY) };
             commandList->setGraphicsState(state);
             commandList->setPushConstants(&pushConstants, sizeof(pushConstants));
@@ -122,7 +165,7 @@ void ImGuiRenderer::CreateDeviceResources()
     setDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(ImGuiPushConstants)));
     setDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, m_FontTexture));
     setDesc.addItem(nvrhi::BindingSetItem::Sampler(0, m_FontSampler));
-    m_BindingSet = nvrhiDevice->createBindingSet(setDesc, m_BindingLayout);
+    m_FontBindingSet = nvrhiDevice->createBindingSet(setDesc, m_BindingLayout);
 }
 
 void ImGuiRenderer::CreateFontTexture()

@@ -13,6 +13,11 @@
 #include "Swapchain.h"
 #include "Renderer.h"
 #include "ImGuiRenderer.h"
+#include "UI/UIManager.h"
+#include "UI/Panels/ViewportPanel.h"
+#include "UI/Panels/InspectorPanel.h"
+#include "UI/Panels/ScenePanel.h"
+#include "UI/Panels/StatsPanel.h"
 #include "Camera.h"
 #include "CameraController.h"
 #include "PLYLoader.h"
@@ -130,22 +135,28 @@ int main(int argc, char* argv[])
     blitLayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(1));
     nvrhi::BindingLayoutHandle blitBindingLayout = nvrhiDevice->createBindingLayout(blitLayoutDesc);
 
-    uint32_t hdrWidth = 0;
-    uint32_t hdrHeight = 0;
-    nvrhi::ITexture* hdrDepth = nullptr;
+    uint32_t vpWidth = 0;
+    uint32_t vpHeight = 0;
     nvrhi::TextureHandle hdrColor;
+    nvrhi::TextureHandle viewportDepth;
+    nvrhi::TextureHandle viewportColor;
     nvrhi::FramebufferHandle hdrFramebuffer;
+    nvrhi::FramebufferHandle viewportFramebuffer;
     nvrhi::BindingSetHandle blitBindingSet;
 
-    auto createHdrTarget = [&](uint32_t w, uint32_t h)
+    auto createViewportTargets = [&](uint32_t w, uint32_t h)
     {
-        if (hdrWidth != 0)
-            device.waitIdle();
+        w = std::max<uint32_t>(1, w);
+        h = std::max<uint32_t>(1, h);
 
-        hdrWidth = w;
-        hdrHeight = h;
-        nvrhi::TextureHandle depthTex = swapchain.GetDepthTexture();
-        hdrDepth = depthTex.Get();
+        if (vpWidth != 0)
+        {
+            device.waitIdle();
+            imguiRenderer.InvalidateTexture(viewportColor.Get());
+        }
+
+        vpWidth = w;
+        vpHeight = h;
 
         nvrhi::TextureDesc hdrDesc;
         hdrDesc.width = w;
@@ -157,10 +168,34 @@ int main(int argc, char* argv[])
         hdrDesc.setClearValue(nvrhi::Color(0.0f, 0.0f, 0.0f, 0.0f)).setUseClearValue(true);
         hdrColor = nvrhiDevice->createTexture(hdrDesc);
 
-        nvrhi::FramebufferDesc fbDesc;
-        fbDesc.addColorAttachment(hdrColor);
-        fbDesc.setDepthAttachment(depthTex);
-        hdrFramebuffer = nvrhiDevice->createFramebuffer(fbDesc);
+        nvrhi::TextureDesc depthDesc;
+        depthDesc.width = w;
+        depthDesc.height = h;
+        depthDesc.format = nvrhi::Format::D32;
+        depthDesc.isRenderTarget = true;
+        depthDesc.initialState = nvrhi::ResourceStates::DepthWrite;
+        depthDesc.keepInitialState = true;
+        depthDesc.setClearValue(nvrhi::Color(1.0f, 0.0f, 0.0f, 0.0f)).setUseClearValue(true);
+        viewportDepth = nvrhiDevice->createTexture(depthDesc);
+
+        nvrhi::TextureDesc colorDesc;
+        colorDesc.width = w;
+        colorDesc.height = h;
+        colorDesc.format = nvrhi::Format::RGBA8_UNORM;
+        colorDesc.isRenderTarget = true;
+        colorDesc.initialState = nvrhi::ResourceStates::ShaderResource;
+        colorDesc.keepInitialState = true;
+        colorDesc.setClearValue(nvrhi::Color(0.05f, 0.05f, 0.06f, 1.0f)).setUseClearValue(true);
+        viewportColor = nvrhiDevice->createTexture(colorDesc);
+
+        nvrhi::FramebufferDesc hdrFbDesc;
+        hdrFbDesc.addColorAttachment(hdrColor);
+        hdrFbDesc.setDepthAttachment(viewportDepth);
+        hdrFramebuffer = nvrhiDevice->createFramebuffer(hdrFbDesc);
+
+        nvrhi::FramebufferDesc vpFbDesc;
+        vpFbDesc.addColorAttachment(viewportColor);
+        viewportFramebuffer = nvrhiDevice->createFramebuffer(vpFbDesc);
 
         nvrhi::BindingSetDesc blitSetDesc;
         blitSetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, hdrColor));
@@ -169,7 +204,7 @@ int main(int argc, char* argv[])
     };
 
     auto initExtent = swapchain.GetExtent();
-    createHdrTarget(initExtent.width, initExtent.height);
+    createViewportTargets(initExtent.width, initExtent.height);
 
     nvrhi::GraphicsPipelineDesc pipelineDesc;
     pipelineDesc.VS = vertexShader;
@@ -205,49 +240,59 @@ int main(int argc, char* argv[])
     blitPipeDesc.renderState.depthStencilState.depthWriteEnable = false;
     blitPipeDesc.renderState.blendState.targets[0].blendEnable = false;
 
-    nvrhi::GraphicsPipelineHandle blitPipeline = nvrhiDevice->createGraphicsPipeline(blitPipeDesc, swapchain.GetFramebuffer(0)->getFramebufferInfo());
+    nvrhi::GraphicsPipelineHandle blitPipeline = nvrhiDevice->createGraphicsPipeline(blitPipeDesc, viewportFramebuffer->getFramebufferInfo());
+
+    gs::ui::RenderSettings renderSettings;
+    renderSettings.shDegree = scene.shDegree;
+    renderSettings.maxShDegree = scene.shDegree;
+
+    gs::ui::SceneInfo sceneInfo;
+    sceneInfo.filePath = plyFilePath;
+    sceneInfo.fileName = std::filesystem::path(plyFilePath).filename().string();
+    sceneInfo.gaussianCount = gaussians.size();
+    sceneInfo.shDegree = scene.shDegree;
+
+    gs::ui::UIManager uiManager;
+    uiManager.SetExitCallback([&]() {
+        glfwSetWindowShouldClose(window.GetHandle(), GLFW_TRUE);
+    });
+    auto* viewportPanel = uiManager.RegisterPanel<gs::ui::ViewportPanel>();
+    uiManager.RegisterPanel<gs::ui::ScenePanel>(sceneInfo);
+    uiManager.RegisterPanel<gs::ui::InspectorPanel>(renderSettings, camera);
+    auto* statsPanel = uiManager.RegisterPanel<gs::ui::StatsPanel>();
 
     float lastTime = (float)glfwGetTime();
 
     while (!window.ShouldClose())
     {
         float currentTime = (float)glfwGetTime();
-        float deltaTime = currentTime - lastTime;
+        float deltaTime = std::max(0.0001f, currentTime - lastTime);
         lastTime = currentTime;
 
         glfwPollEvents();
 
-        cameraController.OnUpdate(deltaTime);
+        cameraController.OnUpdate(deltaTime, viewportPanel->IsHovered());
+        uiManager.OnUpdate(deltaTime);
 
         if (!renderer.BeginFrame(window))
             continue;
         imguiRenderer.BeginFrame();
 
-        auto extent = swapchain.GetExtent();
-        if (extent.width != hdrWidth || extent.height != hdrHeight || hdrDepth != swapchain.GetDepthTexture().Get())
-            createHdrTarget(extent.width, extent.height);
+        uint32_t desiredW = viewportPanel->GetWidth();
+        uint32_t desiredH = viewportPanel->GetHeight();
+        if (desiredW != vpWidth || desiredH != vpHeight)
+            createViewportTargets(desiredW, desiredH);
+
+        viewportPanel->SetTexture(viewportColor.Get());
 
         auto* cmd = renderer.GetCommandList();
         nvrhi::IFramebuffer* currentFB = renderer.GetCurrentFramebuffer();
 
-        static float speed = 1.0f;
-        static float scale = 1.0f;
-        static float gaussianScale = 1.0f;
-        static int shDegree = scene.shDegree;
-
-        ImGui::Text("Gaussian count %zu", gaussians.size());
-        ImGui::Text("FPS: %.1f (%.2f ms)", 1.0f / deltaTime, deltaTime * 1000.0f);
-        ImGui::SliderFloat("Model Rotation Speed", &speed, 0.0f, 10.0f);
-        ImGui::SliderFloat("Model Scale", &scale, 0.01f, 20.0f);
-        ImGui::SliderFloat("Gaussian Scale", &gaussianScale, 0.1f, 5.0f);
-        if (scene.shDegree > 0)
-            ImGui::SliderInt("SH Degree", &shDegree, 0, scene.shDegree);
-
         float t = (float)glfwGetTime();
-        glm::mat4 model = glm::rotate(glm::mat4(1.0f), t * speed, glm::vec3(0.0f, 1.0f, 0.0f));
-        model = glm::scale(model, glm::vec3(scale));
+        glm::mat4 model = glm::rotate(glm::mat4(1.0f), t * renderSettings.rotationSpeed, glm::vec3(0.0f, 1.0f, 0.0f));
+        model = glm::scale(model, glm::vec3(renderSettings.modelScale));
 
-        float aspect = (float)extent.width / (float)extent.height;
+        float aspect = static_cast<float>(vpWidth) / static_cast<float>(vpHeight);
         glm::mat4 modelView = camera.View() * model;
         glm::mat4 proj = camera.Proj(aspect);
         glm::vec3 camPosLocal = glm::vec3(glm::inverse(model) * glm::vec4(camera.GetPosition(), 1.0f));
@@ -255,9 +300,9 @@ int main(int argc, char* argv[])
         pc.modelView = modelView;
         pc.proj = glm::vec4(proj[0][0], proj[1][1], proj[2][2], proj[3][2]);
         pc.camPos = glm::vec4(camPosLocal, 0.0f);
-        pc.viewport = glm::vec2(static_cast<float>(extent.width), static_cast<float>(extent.height));
-        pc.scaleMod = gaussianScale;
-        pc.shDegree = shDegree;
+        pc.viewport = glm::vec2(static_cast<float>(vpWidth), static_cast<float>(vpHeight));
+        pc.scaleMod = renderSettings.gaussianScale;
+        pc.shDegree = renderSettings.shDegree;
 
         if (!gaussians.empty())
             gpuSorter->Sort(cmd, modelView);
@@ -271,7 +316,7 @@ int main(int argc, char* argv[])
             state.pipeline = graphicsPipeline;
             state.framebuffer = hdrFramebuffer;
             state.addBindingSet(bindingSet);
-            state.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(extent.width), static_cast<float>(extent.height)));
+            state.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(vpWidth), static_cast<float>(vpHeight)));
             cmd->setGraphicsState(state);
             cmd->setPushConstants(&pc, sizeof(PushConstant));
 
@@ -283,9 +328,9 @@ int main(int argc, char* argv[])
 
         nvrhi::GraphicsState blitState;
         blitState.pipeline = blitPipeline;
-        blitState.framebuffer = currentFB;
+        blitState.framebuffer = viewportFramebuffer;
         blitState.addBindingSet(blitBindingSet);
-        blitState.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(extent.width), static_cast<float>(extent.height)));
+        blitState.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(vpWidth), static_cast<float>(vpHeight)));
         cmd->setGraphicsState(blitState);
 
         nvrhi::DrawArguments blitArgs;
@@ -293,19 +338,35 @@ int main(int argc, char* argv[])
         blitArgs.instanceCount = 1;
         cmd->draw(blitArgs);
 
+        statsPanel->PushFrameSample(deltaTime, gaussians.size(), vpWidth, vpHeight);
+
+        gs::ui::StatusBarInfo statusInfo;
+        statusInfo.fps = 1.0f / deltaTime;
+        statusInfo.frameTimeMs = deltaTime * 1000.0f;
+        statusInfo.gaussianCount = gaussians.size();
+        statusInfo.viewportWidth = vpWidth;
+        statusInfo.viewportHeight = vpHeight;
+
+        uiManager.Render(statusInfo);
+
+        nvrhi::utils::ClearColorAttachment(cmd, currentFB, 0, nvrhi::Color(0.075f, 0.082f, 0.094f, 1.0f));
         imguiRenderer.Render(cmd, currentFB);
 
         renderer.EndFrame();
     }
 
     device.waitIdle();
+    imguiRenderer.ClearTextureCache();
     gpuSorter.reset();
     blitPipeline = nullptr;
     graphicsPipeline = nullptr;
     blitBindingSet = nullptr;
     blitBindingLayout = nullptr;
     blitSampler = nullptr;
+    viewportFramebuffer = nullptr;
     hdrFramebuffer = nullptr;
+    viewportColor = nullptr;
+    viewportDepth = nullptr;
     hdrColor = nullptr;
     blitPS = nullptr;
     blitVS = nullptr;
