@@ -3,6 +3,7 @@
 #include "tinyply.h"
 #include <fstream>
 #include <cmath>
+#include <algorithm>
 #include <stdexcept>
 
 using namespace gs;
@@ -23,7 +24,16 @@ GaussianScene PLYLoader::LoadGaussianData(const std::string& path)
 	pos = file.request_properties_from_element("vertex", { "x", "y", "z" });
 	scale = file.request_properties_from_element("vertex", { "scale_0", "scale_1", "scale_2" });
 	rot = file.request_properties_from_element("vertex", { "rot_0", "rot_1", "rot_2", "rot_3" });
-	opacity = file.request_properties_from_element("vertex", { "opacity" });
+	bool isLinearOpacity = false;
+	try
+	{
+		opacity = file.request_properties_from_element("vertex", { "opacity" });
+	}
+	catch (const std::exception&)
+	{
+		opacity = file.request_properties_from_element("vertex", { "opacity_linear" });
+		isLinearOpacity = true;
+	}
 	f_dc = file.request_properties_from_element("vertex", { "f_dc_0", "f_dc_1", "f_dc_2" });
 
 	int shDegree = 0;
@@ -95,7 +105,9 @@ GaussianScene PLYLoader::LoadGaussianData(const std::string& path)
 			g.rot[3] = 0.0f;
 		}
 
-		g.opacity = 1.0f / (1.0f + std::exp(-p_opac[i]));
+		g.opacity = isLinearOpacity
+			? std::clamp(p_opac[i], 0.0f, 1.0f)
+			: 1.0f / (1.0f + std::exp(-p_opac[i]));
 
 		g.color[0] = 0.5f + SH_C0 * p_dc[i * 3];
 		g.color[1] = 0.5f + SH_C0 * p_dc[i * 3 + 1];
