@@ -5,28 +5,20 @@
 namespace gs
 {
 
-struct KeysPushConstant
-{
-    glm::vec4 row2_tz;
-    uint32_t count;
-};
-
 struct RadixPushConstant
 {
-    uint32_t count;
-    uint32_t numBlocks;
     uint32_t shift;
 };
 
 struct ScanPushConstant
 {
-    uint32_t count;
+    uint32_t level;
     uint32_t writeSums;
 };
 
 struct ScanAddPushConstant
 {
-    uint32_t count;
+    uint32_t level;
 };
 
 static nvrhi::VulkanBindingOffsets ZeroBindingOffsets()
@@ -49,8 +41,8 @@ static nvrhi::BufferHandle CreateUIntBuffer(nvrhi::IDevice* device, uint32_t ele
     return device->createBuffer(desc);
 }
 
-GPUSorter::GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uint32_t count)
-    : m_Count(count)
+GPUSorter::GPUSorter(nvrhi::IDevice* device, uint32_t maxCount, nvrhi::IBuffer* indirectBuffer)
+    : m_Count(maxCount)
 {
     m_NumBlocks = std::max(1u, (m_Count + 255u) / 256u);
     m_HistSize = 16u * m_NumBlocks;
@@ -67,7 +59,6 @@ GPUSorter::GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uin
     m_DummyBuf = CreateUIntBuffer(device, 1u);
 
     std::filesystem::path shaderDir = utils::GetExecutableDir() / "Shaders";
-    nvrhi::ShaderHandle keysShader = utils::LoadShader(device, shaderDir / "radix_keys.comp.spv", nvrhi::ShaderType::Compute);
     nvrhi::ShaderHandle histShader = utils::LoadShader(device, shaderDir / "radix_histogram.comp.spv", nvrhi::ShaderType::Compute);
     nvrhi::ShaderHandle scanShader = utils::LoadShader(device, shaderDir / "radix_scan.comp.spv", nvrhi::ShaderType::Compute);
     nvrhi::ShaderHandle scanAddShader = utils::LoadShader(device, shaderDir / "radix_scan_add.comp.spv", nvrhi::ShaderType::Compute);
@@ -75,33 +66,13 @@ GPUSorter::GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uin
 
     nvrhi::VulkanBindingOffsets zeroOffsets = ZeroBindingOffsets();
 
-    nvrhi::BindingLayoutDesc keysLayoutDesc;
-    keysLayoutDesc.visibility = nvrhi::ShaderType::Compute;
-    keysLayoutDesc.bindingOffsets = zeroOffsets;
-    keysLayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(KeysPushConstant)));
-    keysLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0));
-    keysLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(1));
-    keysLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(2));
-    nvrhi::BindingLayoutHandle keysLayout = device->createBindingLayout(keysLayoutDesc);
-
-    nvrhi::ComputePipelineDesc keysPipeDesc;
-    keysPipeDesc.CS = keysShader;
-    keysPipeDesc.addBindingLayout(keysLayout);
-    m_KeysPipeline = device->createComputePipeline(keysPipeDesc);
-
-    nvrhi::BindingSetDesc keysSetDesc;
-    keysSetDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(KeysPushConstant)));
-    keysSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, gaussianBuffer));
-    keysSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(1, m_KeysA));
-    keysSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(2, m_ValsA));
-    m_KeysBindingSet = device->createBindingSet(keysSetDesc, keysLayout);
-
     nvrhi::BindingLayoutDesc histLayoutDesc;
     histLayoutDesc.visibility = nvrhi::ShaderType::Compute;
     histLayoutDesc.bindingOffsets = zeroOffsets;
     histLayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RadixPushConstant)));
     histLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0));
     histLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(1));
+    histLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(2));
     nvrhi::BindingLayoutHandle histLayout = device->createBindingLayout(histLayoutDesc);
 
     nvrhi::ComputePipelineDesc histPipeDesc;
@@ -115,6 +86,7 @@ GPUSorter::GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uin
         setDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(RadixPushConstant)));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, i == 0 ? m_KeysA.Get() : m_KeysB.Get()));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(1, m_Histograms));
+        setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, indirectBuffer));
         m_HistBindingSets[i] = device->createBindingSet(setDesc, histLayout);
     }
 
@@ -124,6 +96,7 @@ GPUSorter::GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uin
     scanLayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(ScanPushConstant)));
     scanLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0));
     scanLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(1));
+    scanLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(2));
     nvrhi::BindingLayoutHandle scanLayout = device->createBindingLayout(scanLayoutDesc);
 
     nvrhi::ComputePipelineDesc scanPipeDesc;
@@ -136,6 +109,7 @@ GPUSorter::GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uin
         setDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(ScanPushConstant)));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_Histograms));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(1, m_BlockSumsL1));
+        setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, indirectBuffer));
         m_ScanL0BindingSet = device->createBindingSet(setDesc, scanLayout);
     }
     {
@@ -143,6 +117,7 @@ GPUSorter::GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uin
         setDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(ScanPushConstant)));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_BlockSumsL1));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(1, m_BlockSumsL2));
+        setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, indirectBuffer));
         m_ScanL1BindingSet = device->createBindingSet(setDesc, scanLayout);
     }
     {
@@ -150,6 +125,7 @@ GPUSorter::GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uin
         setDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(ScanPushConstant)));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_BlockSumsL2));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(1, m_DummyBuf));
+        setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, indirectBuffer));
         m_ScanL2BindingSet = device->createBindingSet(setDesc, scanLayout);
     }
 
@@ -159,6 +135,7 @@ GPUSorter::GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uin
     addLayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(ScanAddPushConstant)));
     addLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0));
     addLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1));
+    addLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(2));
     nvrhi::BindingLayoutHandle addLayout = device->createBindingLayout(addLayoutDesc);
 
     nvrhi::ComputePipelineDesc addPipeDesc;
@@ -171,6 +148,7 @@ GPUSorter::GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uin
         setDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(ScanAddPushConstant)));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_BlockSumsL1));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, m_BlockSumsL2));
+        setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, indirectBuffer));
         m_AddL1BindingSet = device->createBindingSet(setDesc, addLayout);
     }
     {
@@ -178,6 +156,7 @@ GPUSorter::GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uin
         setDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(ScanAddPushConstant)));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_Histograms));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, m_BlockSumsL1));
+        setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, indirectBuffer));
         m_AddL0BindingSet = device->createBindingSet(setDesc, addLayout);
     }
 
@@ -190,6 +169,7 @@ GPUSorter::GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uin
     scatterLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(2));
     scatterLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(3));
     scatterLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(4));
+    scatterLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(5));
     nvrhi::BindingLayoutHandle scatterLayout = device->createBindingLayout(scatterLayoutDesc);
 
     nvrhi::ComputePipelineDesc scatterPipeDesc;
@@ -211,123 +191,84 @@ GPUSorter::GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uin
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, m_Histograms));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(3, kOut));
         setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(4, vOut));
+        setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(5, indirectBuffer));
         m_ScatterBindingSets[i] = device->createBindingSet(setDesc, scatterLayout);
     }
 }
 
-void GPUSorter::Sort(nvrhi::ICommandList* cmd, const glm::mat4& modelView)
+void GPUSorter::SortIndirect(nvrhi::ICommandList* cmd, nvrhi::IBuffer* indirectBuffer)
 {
     if (m_Count == 0)
         return;
 
-    KeysPushConstant keysPc;
-    keysPc.row2_tz = glm::vec4(modelView[0][2], modelView[1][2], modelView[2][2], modelView[3][2]);
-    keysPc.count = m_Count;
-
-    nvrhi::ComputeState keysState;
-    keysState.pipeline = m_KeysPipeline;
-    keysState.addBindingSet(m_KeysBindingSet);
-    cmd->setComputeState(keysState);
-    cmd->setPushConstants(&keysPc, sizeof(KeysPushConstant));
-    cmd->dispatch(m_NumBlocks);
+    constexpr uint32_t kOffsetNumBlocks = 16u;
+    constexpr uint32_t kOffsetScanL1 = 28u;
+    constexpr uint32_t kOffsetScanL2 = 40u;
 
     for (uint32_t pass = 0; pass < 8u; ++pass)
     {
         uint32_t ping = pass & 1u;
-        RadixPushConstant radixPc{ m_Count, m_NumBlocks, pass * 4u };
+        RadixPushConstant radixPc{ pass * 4u };
 
         nvrhi::ComputeState histState;
         histState.pipeline = m_HistPipeline;
         histState.addBindingSet(m_HistBindingSets[ping]);
+        histState.setIndirectParams(indirectBuffer);
         cmd->setComputeState(histState);
         cmd->setPushConstants(&radixPc, sizeof(RadixPushConstant));
-        cmd->dispatch(m_NumBlocks);
+        cmd->dispatchIndirect(kOffsetNumBlocks);
 
-        if (m_ScanBlocksL1 == 1u)
-        {
-            ScanPushConstant scanPc{ m_HistSize, 0u };
-            nvrhi::ComputeState scanState;
-            scanState.pipeline = m_ScanPipeline;
-            scanState.addBindingSet(m_ScanL0BindingSet);
-            cmd->setComputeState(scanState);
-            cmd->setPushConstants(&scanPc, sizeof(ScanPushConstant));
-            cmd->dispatch(1u);
-        }
-        else if (m_ScanBlocksL2 == 1u)
-        {
-            ScanPushConstant scanPc0{ m_HistSize, 1u };
-            nvrhi::ComputeState scanState0;
-            scanState0.pipeline = m_ScanPipeline;
-            scanState0.addBindingSet(m_ScanL0BindingSet);
-            cmd->setComputeState(scanState0);
-            cmd->setPushConstants(&scanPc0, sizeof(ScanPushConstant));
-            cmd->dispatch(m_ScanBlocksL1);
+        ScanPushConstant scanPc0{ 0u, 1u };
+        nvrhi::ComputeState scanState0;
+        scanState0.pipeline = m_ScanPipeline;
+        scanState0.addBindingSet(m_ScanL0BindingSet);
+        scanState0.setIndirectParams(indirectBuffer);
+        cmd->setComputeState(scanState0);
+        cmd->setPushConstants(&scanPc0, sizeof(ScanPushConstant));
+        cmd->dispatchIndirect(kOffsetScanL1);
 
-            ScanPushConstant scanPc1{ m_ScanBlocksL1, 0u };
-            nvrhi::ComputeState scanState1;
-            scanState1.pipeline = m_ScanPipeline;
-            scanState1.addBindingSet(m_ScanL1BindingSet);
-            cmd->setComputeState(scanState1);
-            cmd->setPushConstants(&scanPc1, sizeof(ScanPushConstant));
-            cmd->dispatch(1u);
+        ScanPushConstant scanPc1{ 1u, 1u };
+        nvrhi::ComputeState scanState1;
+        scanState1.pipeline = m_ScanPipeline;
+        scanState1.addBindingSet(m_ScanL1BindingSet);
+        scanState1.setIndirectParams(indirectBuffer);
+        cmd->setComputeState(scanState1);
+        cmd->setPushConstants(&scanPc1, sizeof(ScanPushConstant));
+        cmd->dispatchIndirect(kOffsetScanL2);
 
-            ScanAddPushConstant addPc0{ m_HistSize };
-            nvrhi::ComputeState addState0;
-            addState0.pipeline = m_ScanAddPipeline;
-            addState0.addBindingSet(m_AddL0BindingSet);
-            cmd->setComputeState(addState0);
-            cmd->setPushConstants(&addPc0, sizeof(ScanAddPushConstant));
-            cmd->dispatch(m_ScanBlocksL1);
-        }
-        else
-        {
-            ScanPushConstant scanPc0{ m_HistSize, 1u };
-            nvrhi::ComputeState scanState0;
-            scanState0.pipeline = m_ScanPipeline;
-            scanState0.addBindingSet(m_ScanL0BindingSet);
-            cmd->setComputeState(scanState0);
-            cmd->setPushConstants(&scanPc0, sizeof(ScanPushConstant));
-            cmd->dispatch(m_ScanBlocksL1);
+        ScanPushConstant scanPc2{ 2u, 0u };
+        nvrhi::ComputeState scanState2;
+        scanState2.pipeline = m_ScanPipeline;
+        scanState2.addBindingSet(m_ScanL2BindingSet);
+        cmd->setComputeState(scanState2);
+        cmd->setPushConstants(&scanPc2, sizeof(ScanPushConstant));
+        cmd->dispatch(1u);
 
-            ScanPushConstant scanPc1{ m_ScanBlocksL1, 1u };
-            nvrhi::ComputeState scanState1;
-            scanState1.pipeline = m_ScanPipeline;
-            scanState1.addBindingSet(m_ScanL1BindingSet);
-            cmd->setComputeState(scanState1);
-            cmd->setPushConstants(&scanPc1, sizeof(ScanPushConstant));
-            cmd->dispatch(m_ScanBlocksL2);
+        ScanAddPushConstant addPc1{ 1u };
+        nvrhi::ComputeState addState1;
+        addState1.pipeline = m_ScanAddPipeline;
+        addState1.addBindingSet(m_AddL1BindingSet);
+        addState1.setIndirectParams(indirectBuffer);
+        cmd->setComputeState(addState1);
+        cmd->setPushConstants(&addPc1, sizeof(ScanAddPushConstant));
+        cmd->dispatchIndirect(kOffsetScanL2);
 
-            ScanPushConstant scanPc2{ m_ScanBlocksL2, 0u };
-            nvrhi::ComputeState scanState2;
-            scanState2.pipeline = m_ScanPipeline;
-            scanState2.addBindingSet(m_ScanL2BindingSet);
-            cmd->setComputeState(scanState2);
-            cmd->setPushConstants(&scanPc2, sizeof(ScanPushConstant));
-            cmd->dispatch(1u);
-
-            ScanAddPushConstant addPc1{ m_ScanBlocksL1 };
-            nvrhi::ComputeState addState1;
-            addState1.pipeline = m_ScanAddPipeline;
-            addState1.addBindingSet(m_AddL1BindingSet);
-            cmd->setComputeState(addState1);
-            cmd->setPushConstants(&addPc1, sizeof(ScanAddPushConstant));
-            cmd->dispatch(m_ScanBlocksL2);
-
-            ScanAddPushConstant addPc0{ m_HistSize };
-            nvrhi::ComputeState addState0;
-            addState0.pipeline = m_ScanAddPipeline;
-            addState0.addBindingSet(m_AddL0BindingSet);
-            cmd->setComputeState(addState0);
-            cmd->setPushConstants(&addPc0, sizeof(ScanAddPushConstant));
-            cmd->dispatch(m_ScanBlocksL1);
-        }
+        ScanAddPushConstant addPc0{ 0u };
+        nvrhi::ComputeState addState0;
+        addState0.pipeline = m_ScanAddPipeline;
+        addState0.addBindingSet(m_AddL0BindingSet);
+        addState0.setIndirectParams(indirectBuffer);
+        cmd->setComputeState(addState0);
+        cmd->setPushConstants(&addPc0, sizeof(ScanAddPushConstant));
+        cmd->dispatchIndirect(kOffsetScanL1);
 
         nvrhi::ComputeState scatterState;
         scatterState.pipeline = m_ScatterPipeline;
         scatterState.addBindingSet(m_ScatterBindingSets[ping]);
+        scatterState.setIndirectParams(indirectBuffer);
         cmd->setComputeState(scatterState);
         cmd->setPushConstants(&radixPc, sizeof(RadixPushConstant));
-        cmd->dispatch(m_NumBlocks);
+        cmd->dispatchIndirect(kOffsetNumBlocks);
     }
 }
 

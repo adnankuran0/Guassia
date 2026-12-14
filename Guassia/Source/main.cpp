@@ -6,6 +6,7 @@
 #include <vector>
 #include <memory>
 #include <algorithm>
+#include <cstring>
 
 #include "Utils.h"
 #include "Window.h"
@@ -34,6 +35,7 @@ struct PushConstant
     glm::vec2 viewport;
     float scaleMod = 1.0f;
     int shDegree = 3;
+    uint32_t count = 0;
 };
 
 int main(int argc, char* argv[])
@@ -94,9 +96,27 @@ int main(int argc, char* argv[])
         nvrhiDevice->waitForIdle();
     }
 
-    auto gpuSorter = std::make_unique<gs::GPUSorter>(nvrhiDevice, gaussianBuffer, static_cast<uint32_t>(gaussians.size()));
+    nvrhi::BufferDesc splatDesc;
+    splatDesc.byteSize = std::max<size_t>(1, gaussians.size()) * (12 * sizeof(float));
+    splatDesc.structStride = 12 * sizeof(float);
+    splatDesc.canHaveUAVs = true;
+    splatDesc.initialState = nvrhi::ResourceStates::UnorderedAccess;
+    splatDesc.keepInitialState = true;
+    nvrhi::BufferHandle splatDataBuffer = nvrhiDevice->createBuffer(splatDesc);
+
+    nvrhi::BufferDesc indirectDesc;
+    indirectDesc.byteSize = 14 * sizeof(uint32_t);
+    indirectDesc.structStride = sizeof(uint32_t);
+    indirectDesc.canHaveUAVs = true;
+    indirectDesc.isDrawIndirectArgs = true;
+    indirectDesc.initialState = nvrhi::ResourceStates::IndirectArgument;
+    indirectDesc.keepInitialState = true;
+    nvrhi::BufferHandle indirectBuffer = nvrhiDevice->createBuffer(indirectDesc);
+
+    auto gpuSorter = std::make_unique<gs::GPUSorter>(nvrhiDevice, static_cast<uint32_t>(gaussians.size()), indirectBuffer);
 
     PushConstant pc;
+    pc.count = static_cast<uint32_t>(gaussians.size());
 
     nvrhi::VulkanBindingOffsets zeroOffsets = nvrhi::VulkanBindingOffsets()
         .setShaderResourceOffset(0)
@@ -104,20 +124,60 @@ int main(int argc, char* argv[])
         .setConstantBufferOffset(0)
         .setUnorderedAccessViewOffset(0);
 
+    nvrhi::ShaderHandle preprocessShader = gs::utils::LoadShader(nvrhiDevice, shaderDir / "preprocess.comp.spv", nvrhi::ShaderType::Compute);
+    nvrhi::BindingLayoutDesc preprocessLayoutDesc;
+    preprocessLayoutDesc.visibility = nvrhi::ShaderType::Compute;
+    preprocessLayoutDesc.bindingOffsets = zeroOffsets;
+    preprocessLayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(PushConstant)));
+    preprocessLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0));
+    preprocessLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1));
+    preprocessLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(2));
+    preprocessLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(3));
+    preprocessLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(4));
+    preprocessLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(5));
+    nvrhi::BindingLayoutHandle preprocessLayout = nvrhiDevice->createBindingLayout(preprocessLayoutDesc);
+
+    nvrhi::ComputePipelineDesc preprocessPipeDesc;
+    preprocessPipeDesc.CS = preprocessShader;
+    preprocessPipeDesc.addBindingLayout(preprocessLayout);
+    nvrhi::ComputePipelineHandle preprocessPipeline = nvrhiDevice->createComputePipeline(preprocessPipeDesc);
+
+    nvrhi::BindingSetDesc preprocessSetDesc;
+    preprocessSetDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(PushConstant)));
+    preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, gaussianBuffer));
+    preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, shBuffer));
+    preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(2, splatDataBuffer));
+    preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(3, gpuSorter->GetKeysBuffer()));
+    preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(4, gpuSorter->GetValsBuffer()));
+    preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(5, indirectBuffer));
+    nvrhi::BindingSetHandle preprocessBindingSet = nvrhiDevice->createBindingSet(preprocessSetDesc, preprocessLayout);
+
+    nvrhi::ShaderHandle prepareSortShader = gs::utils::LoadShader(nvrhiDevice, shaderDir / "prepare_sort.comp.spv", nvrhi::ShaderType::Compute);
+    nvrhi::BindingLayoutDesc prepareSortLayoutDesc;
+    prepareSortLayoutDesc.visibility = nvrhi::ShaderType::Compute;
+    prepareSortLayoutDesc.bindingOffsets = zeroOffsets;
+    prepareSortLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0));
+    nvrhi::BindingLayoutHandle prepareSortLayout = nvrhiDevice->createBindingLayout(prepareSortLayoutDesc);
+
+    nvrhi::ComputePipelineDesc prepareSortPipeDesc;
+    prepareSortPipeDesc.CS = prepareSortShader;
+    prepareSortPipeDesc.addBindingLayout(prepareSortLayout);
+    nvrhi::ComputePipelineHandle prepareSortPipeline = nvrhiDevice->createComputePipeline(prepareSortPipeDesc);
+
+    nvrhi::BindingSetDesc prepareSortSetDesc;
+    prepareSortSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, indirectBuffer));
+    nvrhi::BindingSetHandle prepareSortBindingSet = nvrhiDevice->createBindingSet(prepareSortSetDesc, prepareSortLayout);
+
     nvrhi::BindingLayoutDesc layoutDesc;
     layoutDesc.visibility = nvrhi::ShaderType::Vertex;
     layoutDesc.bindingOffsets = zeroOffsets;
-    layoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(PushConstant)));
     layoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0));
     layoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1));
-    layoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(2));
     nvrhi::BindingLayoutHandle bindingLayout = nvrhiDevice->createBindingLayout(layoutDesc);
 
     nvrhi::BindingSetDesc setDesc;
-    setDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(PushConstant)));
-    setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, gaussianBuffer));
+    setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, splatDataBuffer));
     setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, gpuSorter->GetSortedIndicesBuffer()));
-    setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, shBuffer));
     nvrhi::BindingSetHandle bindingSet = nvrhiDevice->createBindingSet(setDesc, bindingLayout);
 
     nvrhi::SamplerDesc samplerDesc;
@@ -262,8 +322,8 @@ int main(int argc, char* argv[])
     auto* statsPanel = uiManager.RegisterPanel<gs::ui::StatsPanel>();
 
     float lastTime = (float)glfwGetTime();
-    glm::mat4 prevModelView(0.0f);
-    bool hasSorted = false;
+    PushConstant prevPc{};
+    bool hasPreprocessed = false;
 
     while (!window.ShouldClose())
     {
@@ -306,11 +366,27 @@ int main(int argc, char* argv[])
         pc.scaleMod = renderSettings.gaussianScale;
         pc.shDegree = renderSettings.shDegree;
 
-        if (!gaussians.empty() && (!hasSorted || modelView != prevModelView))
+        if (!gaussians.empty() && (!hasPreprocessed || std::memcmp(&pc, &prevPc, sizeof(PushConstant)) != 0))
         {
-            gpuSorter->Sort(cmd, modelView);
-            prevModelView = modelView;
-            hasSorted = true;
+            const uint32_t initIndirect[14] = { 4u, 0u, 0u, 0u, 0u, 1u, 1u, 0u, 1u, 1u, 0u, 1u, 1u, 0u };
+            cmd->writeBuffer(indirectBuffer, initIndirect, sizeof(initIndirect));
+
+            nvrhi::ComputeState prepState;
+            prepState.pipeline = preprocessPipeline;
+            prepState.addBindingSet(preprocessBindingSet);
+            cmd->setComputeState(prepState);
+            cmd->setPushConstants(&pc, sizeof(PushConstant));
+            cmd->dispatch((static_cast<uint32_t>(gaussians.size()) + 255u) / 256u);
+
+            nvrhi::ComputeState sortPrepState;
+            sortPrepState.pipeline = prepareSortPipeline;
+            sortPrepState.addBindingSet(prepareSortBindingSet);
+            cmd->setComputeState(sortPrepState);
+            cmd->dispatch(1u);
+
+            gpuSorter->SortIndirect(cmd, indirectBuffer);
+            prevPc = pc;
+            hasPreprocessed = true;
         }
 
         nvrhi::utils::ClearColorAttachment(cmd, hdrFramebuffer, 0, nvrhi::Color(0.0f, 0.0f, 0.0f, 0.0f));
@@ -322,14 +398,10 @@ int main(int argc, char* argv[])
             state.pipeline = graphicsPipeline;
             state.framebuffer = hdrFramebuffer;
             state.addBindingSet(bindingSet);
+            state.setIndirectParams(indirectBuffer);
             state.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(vpWidth), static_cast<float>(vpHeight)));
             cmd->setGraphicsState(state);
-            cmd->setPushConstants(&pc, sizeof(PushConstant));
-
-            nvrhi::DrawArguments drawArgs;
-            drawArgs.vertexCount = 4;
-            drawArgs.instanceCount = static_cast<uint32_t>(gaussians.size());
-            cmd->draw(drawArgs);
+            cmd->drawIndirect(0, 1);
         }
 
         nvrhi::GraphicsState blitState;
@@ -378,6 +450,16 @@ int main(int argc, char* argv[])
     blitVS = nullptr;
     fragmentShader = nullptr;
     vertexShader = nullptr;
+    prepareSortBindingSet = nullptr;
+    prepareSortPipeline = nullptr;
+    prepareSortLayout = nullptr;
+    prepareSortShader = nullptr;
+    preprocessBindingSet = nullptr;
+    preprocessPipeline = nullptr;
+    preprocessLayout = nullptr;
+    preprocessShader = nullptr;
+    indirectBuffer = nullptr;
+    splatDataBuffer = nullptr;
     shBuffer = nullptr;
     gaussianBuffer = nullptr;
     bindingSet = nullptr;

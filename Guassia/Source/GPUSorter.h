@@ -1,7 +1,6 @@
 #pragma once
 #include <cstdint>
 #include "nvrhi/nvrhi.h"
-#include "glm/glm.hpp"
 
 namespace gs
 {
@@ -9,8 +8,11 @@ namespace gs
 class GPUSorter
 {
 public:
-    GPUSorter(nvrhi::IDevice* device, nvrhi::IBuffer* gaussianBuffer, uint32_t count);
-    void Sort(nvrhi::ICommandList* cmd, const glm::mat4& modelView);
+    GPUSorter(nvrhi::IDevice* device, uint32_t maxCount, nvrhi::IBuffer* indirectBuffer);
+    void SortIndirect(nvrhi::ICommandList* cmd, nvrhi::IBuffer* indirectBuffer);
+
+    nvrhi::IBuffer* GetKeysBuffer() const { return m_KeysA; }
+    nvrhi::IBuffer* GetValsBuffer() const { return m_ValsA; }
     nvrhi::IBuffer* GetSortedIndicesBuffer() const { return m_ValsA; }
 
 private:
@@ -29,13 +31,11 @@ private:
     nvrhi::BufferHandle m_BlockSumsL2;
     nvrhi::BufferHandle m_DummyBuf;
 
-    nvrhi::ComputePipelineHandle m_KeysPipeline;
     nvrhi::ComputePipelineHandle m_HistPipeline;
     nvrhi::ComputePipelineHandle m_ScanPipeline;
     nvrhi::ComputePipelineHandle m_ScanAddPipeline;
     nvrhi::ComputePipelineHandle m_ScatterPipeline;
 
-    nvrhi::BindingSetHandle m_KeysBindingSet;
     nvrhi::BindingSetHandle m_HistBindingSets[2];
     nvrhi::BindingSetHandle m_ScanL0BindingSet;
     nvrhi::BindingSetHandle m_ScanL1BindingSet;

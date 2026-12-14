@@ -12,10 +12,26 @@ layout(std430, set = 0, binding = 1) writeonly buffer HistBuf
     uint histograms[];
 };
 
+layout(std430, set = 0, binding = 2) readonly buffer IndirectBuf
+{
+    uint vertexCount;
+    uint instanceCount;
+    uint firstVertex;
+    uint firstInstance;
+    uint numBlocks;
+    uint dispatchY1;
+    uint dispatchZ1;
+    uint scanBlocksL1;
+    uint dispatchY2;
+    uint dispatchZ2;
+    uint scanBlocksL2;
+    uint dispatchY3;
+    uint dispatchZ3;
+    uint histSize;
+} indirect;
+
 layout(push_constant) uniform PC
 {
-    uint count;
-    uint numBlocks;
     uint shift;
 } pc;
 
@@ -25,12 +41,14 @@ void main()
 {
     uint lid = gl_LocalInvocationID.x;
     uint gid = gl_GlobalInvocationID.x;
+    uint count = indirect.instanceCount;
+    uint numBlocks = indirect.numBlocks;
 
     if (lid < 16u)
         localHist[lid] = 0u;
     barrier();
 
-    if (gid < pc.count)
+    if (gid < count)
     {
         uint digit = (keysIn[gid] >> pc.shift) & 0xFu;
         atomicAdd(localHist[digit], 1u);
@@ -38,5 +56,5 @@ void main()
     barrier();
 
     if (lid < 16u)
-        histograms[lid * pc.numBlocks + gl_WorkGroupID.x] = localHist[lid];
+        histograms[lid * numBlocks + gl_WorkGroupID.x] = localHist[lid];
 }

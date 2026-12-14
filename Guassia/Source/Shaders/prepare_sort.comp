@@ -1,0 +1,41 @@
+#version 450
+
+layout(local_size_x = 1) in;
+
+layout(std430, set = 0, binding = 0) buffer IndirectBuf
+{
+    uint vertexCount;
+    uint instanceCount;
+    uint firstVertex;
+    uint firstInstance;
+    uint numBlocks;
+    uint dispatchY1;
+    uint dispatchZ1;
+    uint scanBlocksL1;
+    uint dispatchY2;
+    uint dispatchZ2;
+    uint scanBlocksL2;
+    uint dispatchY3;
+    uint dispatchZ3;
+    uint histSize;
+} indirect;
+
+void main()
+{
+    uint count = indirect.instanceCount;
+    uint numBlocks = (count + 255u) / 256u;
+    uint histSize = 16u * numBlocks;
+    uint scanBlocksL1 = (histSize + 511u) / 512u;
+    uint scanBlocksL2 = (scanBlocksL1 + 511u) / 512u;
+
+    indirect.numBlocks = numBlocks;
+    indirect.dispatchY1 = 1u;
+    indirect.dispatchZ1 = 1u;
+    indirect.scanBlocksL1 = scanBlocksL1;
+    indirect.dispatchY2 = 1u;
+    indirect.dispatchZ2 = 1u;
+    indirect.scanBlocksL2 = scanBlocksL2;
+    indirect.dispatchY3 = 1u;
+    indirect.dispatchZ3 = 1u;
+    indirect.histSize = histSize;
+}

@@ -27,10 +27,26 @@ layout(std430, set = 0, binding = 4) writeonly buffer ValsOutBuf
     uint valsOut[];
 };
 
+layout(std430, set = 0, binding = 5) readonly buffer IndirectBuf
+{
+    uint vertexCount;
+    uint instanceCount;
+    uint firstVertex;
+    uint firstInstance;
+    uint numBlocks;
+    uint dispatchY1;
+    uint dispatchZ1;
+    uint scanBlocksL1;
+    uint dispatchY2;
+    uint dispatchZ2;
+    uint scanBlocksL2;
+    uint dispatchY3;
+    uint dispatchZ3;
+    uint histSize;
+} indirect;
+
 layout(push_constant) uniform PC
 {
-    uint count;
-    uint numBlocks;
     uint shift;
 } pc;
 
@@ -41,7 +57,9 @@ void main()
 {
     uint lid = gl_LocalInvocationID.x;
     uint gid = gl_GlobalInvocationID.x;
-    bool valid = gid < pc.count;
+    uint count = indirect.instanceCount;
+    uint numBlocks = indirect.numBlocks;
+    bool valid = gid < count;
 
     uint key = 0u;
     uint val = 0u;
@@ -92,7 +110,7 @@ void main()
                       (pair == 5u) ? high.y :
                       (pair == 6u) ? high.z : high.w;
         uint localRank = (((digit & 1u) == 0u) ? (packed & 0xFFFFu) : (packed >> 16u)) - 1u;
-        uint dst = histograms[digit * pc.numBlocks + gl_WorkGroupID.x] + localRank;
+        uint dst = histograms[digit * numBlocks + gl_WorkGroupID.x] + localRank;
         keysOut[dst] = key;
         valsOut[dst] = val;
     }
