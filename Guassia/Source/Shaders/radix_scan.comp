@@ -1,4 +1,6 @@
 #version 450
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
 
 layout(local_size_x = 256) in;
 
@@ -36,7 +38,9 @@ layout(push_constant) uniform PC
     uint writeSums;
 } pc;
 
-shared uint sdata[512];
+shared uint sgSums0[64];
+shared uint sgSums1[64];
+shared uint sTotal0;
 
 void main()
 {
@@ -48,46 +52,42 @@ void main()
     uint i0 = base + lid;
     uint i1 = base + lid + 256u;
 
-    sdata[lid] = (i0 < count) ? data[i0] : 0u;
-    sdata[lid + 256u] = (i1 < count) ? data[i1] : 0u;
+    uint v0 = (i0 < count) ? data[i0] : 0u;
+    uint v1 = (i1 < count) ? data[i1] : 0u;
 
-    uint offset = 1u;
-    for (uint d = 256u; d > 0u; d >>= 1u)
+    uint ex0 = subgroupExclusiveAdd(v0);
+    uint sum0 = subgroupAdd(v0);
+    uint ex1 = subgroupExclusiveAdd(v1);
+    uint sum1 = subgroupAdd(v1);
+
+    if (subgroupElect())
     {
-        barrier();
-        if (lid < d)
-        {
-            uint ai = offset * (2u * lid + 1u) - 1u;
-            uint bi = offset * (2u * lid + 2u) - 1u;
-            sdata[bi] += sdata[ai];
-        }
-        offset <<= 1u;
+        sgSums0[gl_SubgroupID] = sum0;
+        sgSums1[gl_SubgroupID] = sum1;
     }
+    barrier();
 
     if (lid == 0u)
     {
-        if (pc.writeSums != 0u)
-            blockSums[wg] = sdata[511];
-        sdata[511] = 0u;
-    }
-
-    for (uint d = 1u; d < 512u; d <<= 1u)
-    {
-        offset >>= 1u;
-        barrier();
-        if (lid < d)
+        uint acc0 = 0u;
+        uint acc1 = 0u;
+        for (uint s = 0u; s < gl_NumSubgroups; ++s)
         {
-            uint ai = offset * (2u * lid + 1u) - 1u;
-            uint bi = offset * (2u * lid + 2u) - 1u;
-            uint t = sdata[ai];
-            sdata[ai] = sdata[bi];
-            sdata[bi] += t;
+            uint t0 = sgSums0[s];
+            uint t1 = sgSums1[s];
+            sgSums0[s] = acc0;
+            sgSums1[s] = acc1;
+            acc0 += t0;
+            acc1 += t1;
         }
+        sTotal0 = acc0;
+        if (pc.writeSums != 0u)
+            blockSums[wg] = acc0 + acc1;
     }
     barrier();
 
     if (i0 < count)
-        data[i0] = sdata[lid];
+        data[i0] = ex0 + sgSums0[gl_SubgroupID];
     if (i1 < count)
-        data[i1] = sdata[lid + 256u];
+        data[i1] = sTotal0 + ex1 + sgSums1[gl_SubgroupID];
 }

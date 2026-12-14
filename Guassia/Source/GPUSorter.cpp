@@ -205,7 +205,7 @@ void GPUSorter::SortIndirect(nvrhi::ICommandList* cmd, nvrhi::IBuffer* indirectB
     constexpr uint32_t kOffsetScanL1 = 28u;
     constexpr uint32_t kOffsetScanL2 = 40u;
 
-    for (uint32_t pass = 0; pass < 8u; ++pass)
+    for (uint32_t pass = 0; pass < 6u; ++pass)
     {
         uint32_t ping = pass & 1u;
         RadixPushConstant radixPc{ pass * 4u };

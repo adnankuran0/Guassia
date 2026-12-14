@@ -1,4 +1,6 @@
 #version 450
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
 
 layout(local_size_x = 256) in;
 
@@ -48,10 +50,15 @@ void main()
         localHist[lid] = 0u;
     barrier();
 
-    if (gid < count)
+    bool valid = gid < count;
+    uint digit = valid ? ((keysIn[gid] >> pc.shift) & 0xFu) : 0xFFFFFFFFu;
+
+    for (uint d = 0u; d < 16u; ++d)
     {
-        uint digit = (keysIn[gid] >> pc.shift) & 0xFu;
-        atomicAdd(localHist[digit], 1u);
+        uvec4 mask = subgroupBallot(valid && digit == d);
+        uint cnt = subgroupBallotBitCount(mask);
+        if (subgroupElect() && cnt > 0u)
+            atomicAdd(localHist[d], cnt);
     }
     barrier();
 

@@ -1,4 +1,6 @@
 #version 450
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
 
 layout(local_size_x = 256) in;
 
@@ -50,8 +52,8 @@ layout(push_constant) uniform PC
     uint shift;
 } pc;
 
-shared uvec4 sLow[256];
-shared uvec4 sHigh[256];
+shared uvec4 sgLow[64];
+shared uvec4 sgHigh[64];
 
 void main()
 {
@@ -78,37 +80,47 @@ void main()
         high = uvec4(pair == 4u ? b : 0u, pair == 5u ? b : 0u, pair == 6u ? b : 0u, pair == 7u ? b : 0u);
     }
 
-    sLow[lid] = low;
-    sHigh[lid] = high;
+    uvec4 exLow = subgroupExclusiveAdd(low);
+    uvec4 exHigh = subgroupExclusiveAdd(high);
+    uvec4 sumLow = subgroupAdd(low);
+    uvec4 sumHigh = subgroupAdd(high);
+
+    if (subgroupElect())
+    {
+        sgLow[gl_SubgroupID] = sumLow;
+        sgHigh[gl_SubgroupID] = sumHigh;
+    }
     barrier();
 
-    for (uint offset = 1u; offset < 256u; offset <<= 1u)
+    if (lid == 0u)
     {
-        uvec4 addLow = uvec4(0u);
-        uvec4 addHigh = uvec4(0u);
-        if (lid >= offset)
+        uvec4 accLow = uvec4(0u);
+        uvec4 accHigh = uvec4(0u);
+        for (uint s = 0u; s < gl_NumSubgroups; ++s)
         {
-            addLow = sLow[lid - offset];
-            addHigh = sHigh[lid - offset];
+            uvec4 tL = sgLow[s];
+            uvec4 tH = sgHigh[s];
+            sgLow[s] = accLow;
+            sgHigh[s] = accHigh;
+            accLow += tL;
+            accHigh += tH;
         }
-        barrier();
-        low += addLow;
-        high += addHigh;
-        sLow[lid] = low;
-        sHigh[lid] = high;
-        barrier();
     }
+    barrier();
 
     if (valid)
     {
+        uvec4 incLow = exLow + low + sgLow[gl_SubgroupID];
+        uvec4 incHigh = exHigh + high + sgHigh[gl_SubgroupID];
+
         uint pair = digit >> 1u;
-        uint packed = (pair == 0u) ? low.x :
-                      (pair == 1u) ? low.y :
-                      (pair == 2u) ? low.z :
-                      (pair == 3u) ? low.w :
-                      (pair == 4u) ? high.x :
-                      (pair == 5u) ? high.y :
-                      (pair == 6u) ? high.z : high.w;
+        uint packed = (pair == 0u) ? incLow.x :
+                      (pair == 1u) ? incLow.y :
+                      (pair == 2u) ? incLow.z :
+                      (pair == 3u) ? incLow.w :
+                      (pair == 4u) ? incHigh.x :
+                      (pair == 5u) ? incHigh.y :
+                      (pair == 6u) ? incHigh.z : incHigh.w;
         uint localRank = (((digit & 1u) == 0u) ? (packed & 0xFFFFu) : (packed >> 16u)) - 1u;
         uint dst = histograms[digit * numBlocks + gl_WorkGroupID.x] + localRank;
         keysOut[dst] = key;
