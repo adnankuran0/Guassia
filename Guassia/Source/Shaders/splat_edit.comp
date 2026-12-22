@@ -1,0 +1,197 @@
+#version 450
+
+layout(local_size_x = 256) in;
+
+struct Gaussian
+{
+    float px;
+    float py;
+    float pz;
+    uint scaleXY;
+    uint scaleZ_opacity;
+    uint rotXY;
+    uint rotZ_colorR;
+    uint colorGB;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer GaussiansBuf
+{
+    Gaussian gaussians[];
+};
+
+layout(std430, set = 0, binding = 1) buffer SplatStateBuf
+{
+    uint splatState[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer LassoBuf
+{
+    vec2 lassoPoints[];
+};
+
+layout(set = 0, binding = 3) uniform texture2D depthTex;
+layout(set = 0, binding = 4) uniform sampler depthSampler;
+
+layout(push_constant) uniform EditPC
+{
+    mat4 modelView;
+    vec4 proj;
+    vec2 viewport;
+    uint flags;
+    float depthBias;
+    vec4 shapeParams;
+    uint count;
+    uint op;
+    uint mode;
+    uint lassoCount;
+} pc;
+
+const uint FLAG_XRAY = 1u;
+
+const uint STATE_SELECTED = 1u;
+const uint STATE_DELETED  = 2u;
+const uint STATE_HIDDEN   = 4u;
+
+const uint OP_BOX_SELECT       = 0u;
+const uint OP_BRUSH_SELECT     = 1u;
+const uint OP_LASSO_SELECT     = 2u;
+const uint OP_SELECT_ALL       = 3u;
+const uint OP_INVERT_SELECTION = 4u;
+const uint OP_CLEAR_SELECTION  = 5u;
+const uint OP_DELETE_SELECTED  = 6u;
+
+const uint MODE_REPLACE  = 0u;
+const uint MODE_ADD      = 1u;
+const uint MODE_SUBTRACT = 2u;
+
+bool pointInPolygon(vec2 p, uint n)
+{
+    if (n < 3u)
+        return false;
+
+    bool inside = false;
+    vec2 a = lassoPoints[n - 1u];
+    for (uint i = 0u; i < n; ++i)
+    {
+        vec2 b = lassoPoints[i];
+        bool intersect = ((b.y > p.y) != (a.y > p.y)) &&
+            (p.x < (a.x - b.x) * (p.y - b.y) / (a.y - b.y + 1e-12) + b.x);
+        if (intersect)
+            inside = !inside;
+        a = b;
+    }
+    return inside;
+}
+
+void main()
+{
+    uint gid = gl_GlobalInvocationID.x;
+    if (gid >= pc.count)
+        return;
+
+    uint state = splatState[gid];
+    if ((state & (STATE_DELETED | STATE_HIDDEN)) != 0u)
+        return;
+
+    if (pc.op >= OP_SELECT_ALL)
+    {
+        if (pc.op == OP_SELECT_ALL)
+        {
+            state |= STATE_SELECTED;
+        }
+        else if (pc.op == OP_INVERT_SELECTION)
+        {
+            state ^= STATE_SELECTED;
+        }
+        else if (pc.op == OP_CLEAR_SELECTION)
+        {
+            state &= ~STATE_SELECTED;
+        }
+        else if (pc.op == OP_DELETE_SELECTED)
+        {
+            if ((state & STATE_SELECTED) != 0u)
+                state = (state | STATE_DELETED) & ~STATE_SELECTED;
+        }
+        splatState[gid] = state;
+        return;
+    }
+
+    Gaussian g = gaussians[gid];
+    vec3 inPos = vec3(g.px, g.py, g.pz);
+    vec4 viewPos = pc.modelView * vec4(inPos, 1.0);
+
+    bool inFront = false;
+    vec2 screenPos = vec2(-1.0);
+    vec2 ndcCenter = vec2(0.0);
+    if (viewPos.z <= -0.1)
+    {
+        vec4 clip = vec4(
+            pc.proj.x * viewPos.x,
+            pc.proj.y * viewPos.y,
+            pc.proj.z * viewPos.z + pc.proj.w,
+            -viewPos.z
+        );
+        float ndcDepth = clip.z / clip.w;
+        if (ndcDepth >= 0.0 && ndcDepth <= 1.0)
+        {
+            ndcCenter = clip.xy / clip.w;
+            screenPos = vec2(ndcCenter.x * 0.5 + 0.5, 0.5 - ndcCenter.y * 0.5) * pc.viewport;
+            inFront = true;
+        }
+    }
+
+    bool hit = false;
+    if (inFront)
+    {
+        if (pc.op == OP_BOX_SELECT)
+        {
+            hit = (screenPos.x >= pc.shapeParams.x && screenPos.x <= pc.shapeParams.z &&
+                   screenPos.y >= pc.shapeParams.y && screenPos.y <= pc.shapeParams.w);
+        }
+        else if (pc.op == OP_BRUSH_SELECT)
+        {
+            vec2 d = screenPos - pc.shapeParams.xy;
+            hit = (dot(d, d) <= pc.shapeParams.z * pc.shapeParams.z);
+        }
+        else if (pc.op == OP_LASSO_SELECT)
+        {
+            if (screenPos.x >= pc.shapeParams.x && screenPos.x <= pc.shapeParams.z &&
+                screenPos.y >= pc.shapeParams.y && screenPos.y <= pc.shapeParams.w)
+            {
+                hit = pointInPolygon(screenPos, pc.lassoCount);
+            }
+        }
+
+        if (hit && (pc.flags & FLAG_XRAY) == 0u)
+        {
+            float surfaceNdcDepth = texture(sampler2D(depthTex, depthSampler), ndcCenter * 0.5 + 0.5).r;
+            if (surfaceNdcDepth < 1.0)
+            {
+                float splatDist = -viewPos.z;
+                float surfaceDist = pc.proj.w / (surfaceNdcDepth + pc.proj.z);
+                if (splatDist > surfaceDist * 1.02 + pc.depthBias)
+                    hit = false;
+            }
+        }
+    }
+
+    if (pc.mode == MODE_REPLACE)
+    {
+        if (hit)
+            state |= STATE_SELECTED;
+        else
+            state &= ~STATE_SELECTED;
+    }
+    else if (pc.mode == MODE_ADD)
+    {
+        if (hit)
+            state |= STATE_SELECTED;
+    }
+    else if (pc.mode == MODE_SUBTRACT)
+    {
+        if (hit)
+            state &= ~STATE_SELECTED;
+    }
+
+    splatState[gid] = state;
+}

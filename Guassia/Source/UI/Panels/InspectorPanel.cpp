@@ -1,5 +1,7 @@
 #include "UI/Panels/InspectorPanel.h"
 #include "UI/UITheme.h"
+#include "Editor/SplatEditor.h"
+#include "Editor/ToolManager.h"
 
 namespace gs::ui {
 
@@ -43,6 +45,39 @@ void InspectorPanel::OnRender()
             m_Settings.gaussianScale = 1.0f;
             m_Settings.shDegree = m_Settings.maxShDegree;
         }
+        ImGui::Spacing();
+    }
+
+    if (m_Editor && m_ToolManager && ImGui::CollapsingHeader("Editor Tool", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        if (auto* tool = m_ToolManager->GetActiveTool())
+        {
+            ImGui::TextColored(ThemeColors::Accent, "Active Tool: %.*s", static_cast<int>(tool->GetName().size()), tool->GetName().data());
+            ImGui::Spacing();
+            m_ToolManager->RenderActiveToolInspector();
+            ImGui::Spacing();
+        }
+
+        bool xray = m_Editor->IsXRay();
+        if (ImGui::Checkbox("X-Ray Selection", &xray))
+            m_Editor->SetXRay(xray);
+        ImGui::Spacing();
+
+        const float halfW = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        if (ImGui::Button("Select All", ImVec2(halfW, 0.0f)))
+            m_Editor->QueueSelectAll();
+        ImGui::SameLine();
+        if (ImGui::Button("Invert", ImVec2(halfW, 0.0f)))
+            m_Editor->QueueInvertSelection();
+
+        if (ImGui::Button("Clear Selection", ImVec2(halfW, 0.0f)))
+            m_Editor->QueueClearSelection();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.18f, 0.18f, 0.9f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.75f, 0.24f, 0.24f, 1.0f));
+        if (ImGui::Button("Delete Selected", ImVec2(halfW, 0.0f)))
+            m_Editor->QueueDeleteSelected();
+        ImGui::PopStyleColor(2);
         ImGui::Spacing();
     }
 

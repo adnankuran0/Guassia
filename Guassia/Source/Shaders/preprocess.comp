@@ -67,6 +67,15 @@ layout(std430, set = 0, binding = 5) buffer IndirectBuf
     uint histSize;
 } indirect;
 
+layout(std430, set = 0, binding = 6) readonly buffer SplatStateBuf
+{
+    uint splatState[];
+};
+
+const uint STATE_SELECTED = 1u;
+const uint STATE_DELETED  = 2u;
+const uint STATE_HIDDEN   = 4u;
+
 layout(push_constant) uniform PC
 {
     mat4 modelView;
@@ -156,6 +165,10 @@ void main()
 {
     uint gid = gl_GlobalInvocationID.x;
     if (gid >= pc.count)
+        return;
+
+    uint state = splatState[gid];
+    if ((state & (STATE_DELETED | STATE_HIDDEN)) != 0u)
         return;
 
     Gaussian g = gaussians[gid];
@@ -253,6 +266,8 @@ void main()
     vec3 dir = (d2 > 1e-12) ? diff * inversesqrt(d2) : vec3(0.0, 0.0, 1.0);
     vec2 uColGB = unpackHalf2x16(g.colorGB);
     vec3 finalColor = evalSH(gid, vec3(uRotZColR.y, uColGB.x, uColGB.y), dir);
+    if ((state & STATE_SELECTED) != 0u)
+        finalColor = mix(finalColor, vec3(1.0, 0.72, 0.15), 0.55);
 
     uint slot = atomicAdd(indirect.instanceCount, 1u);
 

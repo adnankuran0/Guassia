@@ -26,6 +26,9 @@
 #include "CameraController.h"
 #include "PLYLoader.h"
 #include "GPUSorter.h"
+#include "Editor/SplatEditor.h"
+#include "Editor/ToolManager.h"
+#include "Editor/SelectionTools.h"
 
 #include "glm/glm.hpp"
 #include "glm/gtc/matrix_transform.hpp"
@@ -75,6 +78,7 @@ int main(int argc, char* argv[])
     std::filesystem::path shaderDir = gs::utils::GetExecutableDir() / "Shaders";
     nvrhi::ShaderHandle vertexShader = gs::utils::LoadShader(nvrhiDevice, shaderDir / "cube.vert.spv", nvrhi::ShaderType::Vertex);
     nvrhi::ShaderHandle fragmentShader = gs::utils::LoadShader(nvrhiDevice, shaderDir / "cube.frag.spv", nvrhi::ShaderType::Pixel);
+    nvrhi::ShaderHandle depthFragShader = gs::utils::LoadShader(nvrhiDevice, shaderDir / "splat_depth.frag.spv", nvrhi::ShaderType::Pixel);
     nvrhi::ShaderHandle blitVS = gs::utils::LoadShader(nvrhiDevice, shaderDir / "blit.vert.spv", nvrhi::ShaderType::Vertex);
     nvrhi::ShaderHandle blitPS = gs::utils::LoadShader(nvrhiDevice, shaderDir / "blit.frag.spv", nvrhi::ShaderType::Pixel);
 
@@ -92,6 +96,14 @@ int main(int argc, char* argv[])
     nvrhi::BufferHandle indirectBuffer = nvrhiDevice->createBuffer(indirectDesc);
 
     std::unique_ptr<gs::GPUSorter> gpuSorter;
+
+    gs::editor::SplatEditor splatEditor;
+    splatEditor.Initialize(nvrhiDevice, shaderDir);
+
+    gs::editor::ToolManager toolManager;
+    toolManager.RegisterTool<gs::editor::SelectBoxTool>();
+    toolManager.RegisterTool<gs::editor::SelectBrushTool>();
+    toolManager.RegisterTool<gs::editor::SelectLassoTool>();
 
     PushConstant pc;
 
@@ -112,6 +124,7 @@ int main(int argc, char* argv[])
     preprocessLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(3));
     preprocessLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(4));
     preprocessLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(5));
+    preprocessLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(6));
     nvrhi::BindingLayoutHandle preprocessLayout = nvrhiDevice->createBindingLayout(preprocessLayoutDesc);
 
     nvrhi::ComputePipelineDesc preprocessPipeDesc;
@@ -167,6 +180,7 @@ int main(int argc, char* argv[])
     nvrhi::TextureHandle viewportDepth;
     nvrhi::TextureHandle viewportColor;
     nvrhi::FramebufferHandle hdrFramebuffer;
+    nvrhi::FramebufferHandle depthOnlyFramebuffer;
     nvrhi::FramebufferHandle viewportFramebuffer;
     nvrhi::BindingSetHandle blitBindingSet;
 
@@ -219,6 +233,10 @@ int main(int argc, char* argv[])
         hdrFbDesc.setDepthAttachment(viewportDepth);
         hdrFramebuffer = nvrhiDevice->createFramebuffer(hdrFbDesc);
 
+        nvrhi::FramebufferDesc depthFbDesc;
+        depthFbDesc.setDepthAttachment(viewportDepth);
+        depthOnlyFramebuffer = nvrhiDevice->createFramebuffer(depthFbDesc);
+
         nvrhi::FramebufferDesc vpFbDesc;
         vpFbDesc.addColorAttachment(viewportColor);
         viewportFramebuffer = nvrhiDevice->createFramebuffer(vpFbDesc);
@@ -227,6 +245,8 @@ int main(int argc, char* argv[])
         blitSetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, hdrColor));
         blitSetDesc.addItem(nvrhi::BindingSetItem::Sampler(1, blitSampler));
         blitBindingSet = nvrhiDevice->createBindingSet(blitSetDesc, blitBindingLayout);
+
+        splatEditor.SetDepthTexture(viewportDepth.Get(), blitSampler.Get());
     };
 
     auto initExtent = swapchain.GetExtent();
@@ -254,6 +274,19 @@ int main(int argc, char* argv[])
     rt.blendOpAlpha = nvrhi::BlendOp::Add;
 
     nvrhi::GraphicsPipelineHandle graphicsPipeline = nvrhiDevice->createGraphicsPipeline(pipelineDesc, hdrFramebuffer->getFramebufferInfo());
+
+    nvrhi::GraphicsPipelineDesc depthPipeDesc;
+    depthPipeDesc.VS = vertexShader;
+    depthPipeDesc.PS = depthFragShader;
+    depthPipeDesc.inputLayout = nullptr;
+    depthPipeDesc.primType = nvrhi::PrimitiveType::TriangleStrip;
+    depthPipeDesc.addBindingLayout(bindingLayout);
+    depthPipeDesc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+    depthPipeDesc.renderState.rasterState.frontCounterClockwise = true;
+    depthPipeDesc.renderState.depthStencilState.depthTestEnable = true;
+    depthPipeDesc.renderState.depthStencilState.depthWriteEnable = true;
+    depthPipeDesc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::Less;
+    nvrhi::GraphicsPipelineHandle depthOnlyPipeline = nvrhiDevice->createGraphicsPipeline(depthPipeDesc, depthOnlyFramebuffer->getFramebufferInfo());
 
     nvrhi::GraphicsPipelineDesc blitPipeDesc;
     blitPipeDesc.VS = blitVS;
@@ -354,8 +387,10 @@ int main(int argc, char* argv[])
         glfwSetWindowShouldClose(window.GetHandle(), GLFW_TRUE);
     });
     auto* viewportPanel = uiManager.RegisterPanel<gs::ui::ViewportPanel>();
+    viewportPanel->SetEditorContext(&splatEditor, &toolManager);
     uiManager.RegisterPanel<gs::ui::ScenePanel>(sceneInfo);
-    uiManager.RegisterPanel<gs::ui::InspectorPanel>(renderSettings, camera);
+    auto* inspectorPanel = uiManager.RegisterPanel<gs::ui::InspectorPanel>(renderSettings, camera);
+    inspectorPanel->SetEditorContext(&splatEditor, &toolManager);
     auto* statsPanel = uiManager.RegisterPanel<gs::ui::StatsPanel>();
 
     float lastTime = (float)glfwGetTime();
@@ -433,6 +468,7 @@ int main(int argc, char* argv[])
                 splatDataBuffer = nvrhiDevice->createBuffer(splatDesc);
 
                 gpuSorter = std::make_unique<gs::GPUSorter>(nvrhiDevice, static_cast<uint32_t>(gaussians.size()), indirectBuffer);
+                splatEditor.OnSceneLoaded(gaussianBuffer, static_cast<uint32_t>(gaussians.size()));
 
                 nvrhi::BindingSetDesc preprocessSetDesc;
                 preprocessSetDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(PushConstant)));
@@ -442,6 +478,7 @@ int main(int argc, char* argv[])
                 preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(3, gpuSorter->GetKeysBuffer()));
                 preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(4, gpuSorter->GetValsBuffer()));
                 preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(5, indirectBuffer));
+                preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(6, splatEditor.GetStateBuffer()));
                 preprocessBindingSet = nvrhiDevice->createBindingSet(preprocessSetDesc, preprocessLayout);
 
                 nvrhi::BindingSetDesc setDesc;
@@ -509,6 +546,25 @@ int main(int argc, char* argv[])
         pc.viewport = glm::vec2(static_cast<float>(vpWidth), static_cast<float>(vpHeight));
         pc.scaleMod = renderSettings.gaussianScale;
         pc.shDegree = renderSettings.shDegree;
+
+        if (sceneLoaded && !scene.gaussians.empty())
+        {
+            if (splatEditor.HasPendingSpatialEditsRequiringDepth() && hasPreprocessed)
+            {
+                nvrhi::utils::ClearDepthStencilAttachment(cmd, depthOnlyFramebuffer, 1.0f, 0);
+                nvrhi::GraphicsState depthState;
+                depthState.pipeline = depthOnlyPipeline;
+                depthState.framebuffer = depthOnlyFramebuffer;
+                depthState.addBindingSet(bindingSet);
+                depthState.setIndirectParams(indirectBuffer);
+                depthState.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(vpWidth), static_cast<float>(vpHeight)));
+                cmd->setGraphicsState(depthState);
+                cmd->drawIndirect(0, 1);
+            }
+
+            if (splatEditor.ExecutePendingEdits(cmd, modelView, pc.proj, pc.viewport))
+                hasPreprocessed = false;
+        }
 
         if (sceneLoaded && !scene.gaussians.empty() && (!hasPreprocessed || std::memcmp(&pc, &prevPc, sizeof(PushConstant)) != 0))
         {
@@ -586,19 +642,23 @@ int main(int argc, char* argv[])
 
     device.waitIdle();
     imguiRenderer.ClearTextureCache();
+    splatEditor.Shutdown();
     gpuSorter.reset();
     blitPipeline = nullptr;
+    depthOnlyPipeline = nullptr;
     graphicsPipeline = nullptr;
     blitBindingSet = nullptr;
     blitBindingLayout = nullptr;
     blitSampler = nullptr;
     viewportFramebuffer = nullptr;
+    depthOnlyFramebuffer = nullptr;
     hdrFramebuffer = nullptr;
     viewportColor = nullptr;
     viewportDepth = nullptr;
     hdrColor = nullptr;
     blitPS = nullptr;
     blitVS = nullptr;
+    depthFragShader = nullptr;
     fragmentShader = nullptr;
     vertexShader = nullptr;
     prepareSortBindingSet = nullptr;

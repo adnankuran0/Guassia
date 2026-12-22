@@ -4,6 +4,11 @@
 #include "UI/IPanel.h"
 #include "nvrhi/nvrhi.h"
 
+namespace gs::editor {
+class SplatEditor;
+class ToolManager;
+}
+
 namespace gs::ui {
 
 class ViewportPanel : public IPanel
@@ -18,6 +23,11 @@ public:
     }
 
     void SetTexture(nvrhi::ITexture* texture) { m_Texture = texture; }
+    void SetEditorContext(gs::editor::SplatEditor* editor, gs::editor::ToolManager* toolManager)
+    {
+        m_Editor = editor;
+        m_ToolManager = toolManager;
+    }
     void SetLoadingState(
         bool isLoading,
         float progress,
@@ -34,6 +44,8 @@ public:
 
 private:
     nvrhi::ITexture* m_Texture = nullptr;
+    gs::editor::SplatEditor* m_Editor = nullptr;
+    gs::editor::ToolManager* m_ToolManager = nullptr;
     uint32_t m_Width = 1280;
     uint32_t m_Height = 720;
     bool m_IsHovered = false;
