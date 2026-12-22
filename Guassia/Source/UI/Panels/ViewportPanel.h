@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <string>
 #include "UI/IPanel.h"
 #include "nvrhi/nvrhi.h"
 
@@ -17,6 +18,12 @@ public:
     }
 
     void SetTexture(nvrhi::ITexture* texture) { m_Texture = texture; }
+    void SetLoadingState(
+        bool isLoading,
+        float progress,
+        const std::string& stage,
+        const std::string& fileName,
+        const std::string& errorMessage = {});
 
     uint32_t GetWidth() const { return m_Width; }
     uint32_t GetHeight() const { return m_Height; }
@@ -31,6 +38,11 @@ private:
     uint32_t m_Height = 720;
     bool m_IsHovered = false;
     bool m_IsFocused = false;
+    bool m_IsLoading = false;
+    float m_LoadProgress = 0.0f;
+    std::string m_LoadStage;
+    std::string m_LoadFileName;
+    std::string m_LoadError;
 };
 
 }

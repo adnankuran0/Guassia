@@ -10,6 +10,8 @@ struct SceneInfo
     std::string fileName;
     size_t gaussianCount = 0;
     int shDegree = 0;
+    bool isLoading = false;
+    float loadProgress = 0.0f;
 };
 
 class ScenePanel : public IPanel

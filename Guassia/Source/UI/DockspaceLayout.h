@@ -1,6 +1,7 @@
 #pragma once
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 #include "UI/IPanel.h"
 
@@ -13,6 +14,9 @@ struct StatusBarInfo
     size_t gaussianCount = 0;
     uint32_t viewportWidth = 0;
     uint32_t viewportHeight = 0;
+    bool isLoading = false;
+    float loadProgress = 0.0f;
+    std::string loadStage;
 };
 
 class DockspaceLayout

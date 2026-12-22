@@ -7,6 +7,9 @@
 #include <memory>
 #include <algorithm>
 #include <cstring>
+#include <atomic>
+#include <mutex>
+#include <thread>
 
 #include "Utils.h"
 #include "Window.h"
@@ -56,11 +59,54 @@ int main(int argc, char* argv[])
     gs::ImGuiRenderer imguiRenderer(context, window);
     gs::Camera camera;
     gs::CameraController cameraController(camera,window);
-    gs::PLYLoader plyLoader;
 
-    auto scene = plyLoader.LoadGaussianData(plyFilePath);
-    const auto& gaussians = scene.gaussians;
-    const auto& shData = scene.sh;
+    struct AsyncLoadState
+    {
+        std::atomic<float> progress{ 0.0f };
+        std::atomic<bool> isLoading{ true };
+        std::atomic<bool> readyToUpload{ false };
+        std::atomic<bool> hasError{ false };
+        std::atomic<bool> cancelRequested{ false };
+        std::mutex mutex;
+        std::string stage = "Starting...";
+        std::string errorMessage;
+        gs::GaussianScene scene;
+    };
+
+    AsyncLoadState loadState;
+    std::thread loadThread([&]()
+    {
+        try
+        {
+            auto loadedScene = gs::PLYLoader::LoadGaussianData(
+                plyFilePath,
+                [&](float progress, const std::string& stage)
+                {
+                    loadState.progress.store(progress, std::memory_order_relaxed);
+                    std::lock_guard<std::mutex> lock(loadState.mutex);
+                    loadState.stage = stage;
+                },
+                &loadState.cancelRequested);
+
+            if (!loadState.cancelRequested.load(std::memory_order_relaxed))
+            {
+                std::lock_guard<std::mutex> lock(loadState.mutex);
+                loadState.scene = std::move(loadedScene);
+                loadState.progress.store(0.95f, std::memory_order_relaxed);
+                loadState.stage = "Uploading to GPU...";
+            }
+        }
+        catch (const std::exception& e)
+        {
+            if (!loadState.cancelRequested.load(std::memory_order_relaxed))
+            {
+                std::lock_guard<std::mutex> lock(loadState.mutex);
+                loadState.errorMessage = e.what();
+                loadState.hasError.store(true, std::memory_order_release);
+            }
+        }
+        loadState.readyToUpload.store(true, std::memory_order_release);
+    });
 
     auto device = context.GetDevice();
     auto nvrhiDevice = context.GetNVRHIDevice();
@@ -71,38 +117,9 @@ int main(int argc, char* argv[])
     nvrhi::ShaderHandle blitVS = gs::utils::LoadShader(nvrhiDevice, shaderDir / "blit.vert.spv", nvrhi::ShaderType::Vertex);
     nvrhi::ShaderHandle blitPS = gs::utils::LoadShader(nvrhiDevice, shaderDir / "blit.frag.spv", nvrhi::ShaderType::Pixel);
 
-    nvrhi::BufferDesc gbDesc;
-    gbDesc.byteSize = std::max<size_t>(1, gaussians.size()) * sizeof(gs::Gaussian);
-    gbDesc.structStride = sizeof(gs::Gaussian);
-    gbDesc.initialState = nvrhi::ResourceStates::ShaderResource;
-    gbDesc.keepInitialState = true;
-    nvrhi::BufferHandle gaussianBuffer = nvrhiDevice->createBuffer(gbDesc);
-
-    nvrhi::BufferDesc shDesc;
-    shDesc.byteSize = std::max<size_t>(1, shData.size()) * sizeof(gs::SHData);
-    shDesc.structStride = sizeof(float);
-    shDesc.initialState = nvrhi::ResourceStates::ShaderResource;
-    shDesc.keepInitialState = true;
-    nvrhi::BufferHandle shBuffer = nvrhiDevice->createBuffer(shDesc);
-
-    if (!gaussians.empty())
-    {
-        nvrhi::CommandListHandle uploadCmd = nvrhiDevice->createCommandList();
-        uploadCmd->open();
-        uploadCmd->writeBuffer(gaussianBuffer, gaussians.data(), gaussians.size() * sizeof(gs::Gaussian));
-        uploadCmd->writeBuffer(shBuffer, shData.data(), shData.size() * sizeof(gs::SHData));
-        uploadCmd->close();
-        nvrhiDevice->executeCommandList(uploadCmd);
-        nvrhiDevice->waitForIdle();
-    }
-
-    nvrhi::BufferDesc splatDesc;
-    splatDesc.byteSize = std::max<size_t>(1, gaussians.size()) * (12 * sizeof(float));
-    splatDesc.structStride = 12 * sizeof(float);
-    splatDesc.canHaveUAVs = true;
-    splatDesc.initialState = nvrhi::ResourceStates::UnorderedAccess;
-    splatDesc.keepInitialState = true;
-    nvrhi::BufferHandle splatDataBuffer = nvrhiDevice->createBuffer(splatDesc);
+    nvrhi::BufferHandle gaussianBuffer;
+    nvrhi::BufferHandle shBuffer;
+    nvrhi::BufferHandle splatDataBuffer;
 
     nvrhi::BufferDesc indirectDesc;
     indirectDesc.byteSize = 14 * sizeof(uint32_t);
@@ -113,10 +130,9 @@ int main(int argc, char* argv[])
     indirectDesc.keepInitialState = true;
     nvrhi::BufferHandle indirectBuffer = nvrhiDevice->createBuffer(indirectDesc);
 
-    auto gpuSorter = std::make_unique<gs::GPUSorter>(nvrhiDevice, static_cast<uint32_t>(gaussians.size()), indirectBuffer);
+    std::unique_ptr<gs::GPUSorter> gpuSorter;
 
     PushConstant pc;
-    pc.count = static_cast<uint32_t>(gaussians.size());
 
     nvrhi::VulkanBindingOffsets zeroOffsets = nvrhi::VulkanBindingOffsets()
         .setShaderResourceOffset(0)
@@ -142,15 +158,7 @@ int main(int argc, char* argv[])
     preprocessPipeDesc.addBindingLayout(preprocessLayout);
     nvrhi::ComputePipelineHandle preprocessPipeline = nvrhiDevice->createComputePipeline(preprocessPipeDesc);
 
-    nvrhi::BindingSetDesc preprocessSetDesc;
-    preprocessSetDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(PushConstant)));
-    preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, gaussianBuffer));
-    preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, shBuffer));
-    preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(2, splatDataBuffer));
-    preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(3, gpuSorter->GetKeysBuffer()));
-    preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(4, gpuSorter->GetValsBuffer()));
-    preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(5, indirectBuffer));
-    nvrhi::BindingSetHandle preprocessBindingSet = nvrhiDevice->createBindingSet(preprocessSetDesc, preprocessLayout);
+    nvrhi::BindingSetHandle preprocessBindingSet;
 
     nvrhi::ShaderHandle prepareSortShader = gs::utils::LoadShader(nvrhiDevice, shaderDir / "prepare_sort.comp.spv", nvrhi::ShaderType::Compute);
     nvrhi::BindingLayoutDesc prepareSortLayoutDesc;
@@ -175,10 +183,7 @@ int main(int argc, char* argv[])
     layoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1));
     nvrhi::BindingLayoutHandle bindingLayout = nvrhiDevice->createBindingLayout(layoutDesc);
 
-    nvrhi::BindingSetDesc setDesc;
-    setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, splatDataBuffer));
-    setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, gpuSorter->GetSortedIndicesBuffer()));
-    nvrhi::BindingSetHandle bindingSet = nvrhiDevice->createBindingSet(setDesc, bindingLayout);
+    nvrhi::BindingSetHandle bindingSet;
 
     nvrhi::SamplerDesc samplerDesc;
     samplerDesc.addressU = nvrhi::SamplerAddressMode::Clamp;
@@ -303,14 +308,16 @@ int main(int argc, char* argv[])
     nvrhi::GraphicsPipelineHandle blitPipeline = nvrhiDevice->createGraphicsPipeline(blitPipeDesc, viewportFramebuffer->getFramebufferInfo());
 
     gs::ui::RenderSettings renderSettings;
-    renderSettings.shDegree = scene.shDegree;
-    renderSettings.maxShDegree = scene.shDegree;
+    renderSettings.shDegree = 0;
+    renderSettings.maxShDegree = 0;
 
     gs::ui::SceneInfo sceneInfo;
     sceneInfo.filePath = plyFilePath;
     sceneInfo.fileName = std::filesystem::path(plyFilePath).filename().string();
-    sceneInfo.gaussianCount = gaussians.size();
-    sceneInfo.shDegree = scene.shDegree;
+    sceneInfo.gaussianCount = 0;
+    sceneInfo.shDegree = 0;
+    sceneInfo.isLoading = true;
+    sceneInfo.loadProgress = 0.0f;
 
     gs::ui::UIManager uiManager;
     uiManager.SetExitCallback([&]() {
@@ -324,6 +331,8 @@ int main(int argc, char* argv[])
     float lastTime = (float)glfwGetTime();
     PushConstant prevPc{};
     bool hasPreprocessed = false;
+    bool sceneLoaded = false;
+    gs::GaussianScene scene;
 
     while (!window.ShouldClose())
     {
@@ -332,6 +341,100 @@ int main(int argc, char* argv[])
         lastTime = currentTime;
 
         glfwPollEvents();
+
+        if (loadState.readyToUpload.load(std::memory_order_acquire))
+        {
+            if (loadThread.joinable())
+                loadThread.join();
+            loadState.readyToUpload.store(false, std::memory_order_relaxed);
+
+            if (!loadState.hasError.load(std::memory_order_acquire))
+            {
+                {
+                    std::lock_guard<std::mutex> lock(loadState.mutex);
+                    scene = std::move(loadState.scene);
+                }
+
+                const auto& gaussians = scene.gaussians;
+                const auto& shData = scene.sh;
+
+                nvrhi::BufferDesc gbDesc;
+                gbDesc.byteSize = std::max<size_t>(1, gaussians.size()) * sizeof(gs::Gaussian);
+                gbDesc.structStride = sizeof(gs::Gaussian);
+                gbDesc.initialState = nvrhi::ResourceStates::ShaderResource;
+                gbDesc.keepInitialState = true;
+                gaussianBuffer = nvrhiDevice->createBuffer(gbDesc);
+
+                nvrhi::BufferDesc shDesc;
+                shDesc.byteSize = std::max<size_t>(1, shData.size()) * sizeof(gs::SHData);
+                shDesc.structStride = sizeof(float);
+                shDesc.initialState = nvrhi::ResourceStates::ShaderResource;
+                shDesc.keepInitialState = true;
+                shBuffer = nvrhiDevice->createBuffer(shDesc);
+
+                if (!gaussians.empty())
+                {
+                    nvrhi::CommandListHandle uploadCmd = nvrhiDevice->createCommandList();
+                    uploadCmd->open();
+                    uploadCmd->writeBuffer(gaussianBuffer, gaussians.data(), gaussians.size() * sizeof(gs::Gaussian));
+                    uploadCmd->writeBuffer(shBuffer, shData.data(), shData.size() * sizeof(gs::SHData));
+                    uploadCmd->close();
+                    nvrhiDevice->executeCommandList(uploadCmd);
+                    nvrhiDevice->waitForIdle();
+                }
+
+                nvrhi::BufferDesc splatDesc;
+                splatDesc.byteSize = std::max<size_t>(1, gaussians.size()) * (12 * sizeof(float));
+                splatDesc.structStride = 12 * sizeof(float);
+                splatDesc.canHaveUAVs = true;
+                splatDesc.initialState = nvrhi::ResourceStates::UnorderedAccess;
+                splatDesc.keepInitialState = true;
+                splatDataBuffer = nvrhiDevice->createBuffer(splatDesc);
+
+                gpuSorter = std::make_unique<gs::GPUSorter>(nvrhiDevice, static_cast<uint32_t>(gaussians.size()), indirectBuffer);
+
+                nvrhi::BindingSetDesc preprocessSetDesc;
+                preprocessSetDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(PushConstant)));
+                preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, gaussianBuffer));
+                preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, shBuffer));
+                preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(2, splatDataBuffer));
+                preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(3, gpuSorter->GetKeysBuffer()));
+                preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(4, gpuSorter->GetValsBuffer()));
+                preprocessSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(5, indirectBuffer));
+                preprocessBindingSet = nvrhiDevice->createBindingSet(preprocessSetDesc, preprocessLayout);
+
+                nvrhi::BindingSetDesc setDesc;
+                setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, splatDataBuffer));
+                setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, gpuSorter->GetSortedIndicesBuffer()));
+                bindingSet = nvrhiDevice->createBindingSet(setDesc, bindingLayout);
+
+                pc.count = static_cast<uint32_t>(gaussians.size());
+                renderSettings.shDegree = scene.shDegree;
+                renderSettings.maxShDegree = scene.shDegree;
+                sceneInfo.gaussianCount = gaussians.size();
+                sceneInfo.shDegree = scene.shDegree;
+                hasPreprocessed = false;
+                sceneLoaded = true;
+            }
+
+            loadState.progress.store(1.0f, std::memory_order_relaxed);
+            loadState.isLoading.store(false, std::memory_order_release);
+        }
+
+        const bool isLoading = loadState.isLoading.load(std::memory_order_acquire);
+        const float loadProgress = loadState.progress.load(std::memory_order_relaxed);
+        std::string loadStage;
+        std::string loadError;
+        if (isLoading || loadState.hasError.load(std::memory_order_acquire))
+        {
+            std::lock_guard<std::mutex> lock(loadState.mutex);
+            loadStage = loadState.stage;
+            loadError = loadState.errorMessage;
+        }
+
+        sceneInfo.isLoading = isLoading;
+        sceneInfo.loadProgress = loadProgress;
+        viewportPanel->SetLoadingState(isLoading, loadProgress, loadStage, sceneInfo.fileName, loadError);
 
         cameraController.OnUpdate(deltaTime, viewportPanel->IsHovered());
         uiManager.OnUpdate(deltaTime);
@@ -366,7 +469,7 @@ int main(int argc, char* argv[])
         pc.scaleMod = renderSettings.gaussianScale;
         pc.shDegree = renderSettings.shDegree;
 
-        if (!gaussians.empty() && (!hasPreprocessed || std::memcmp(&pc, &prevPc, sizeof(PushConstant)) != 0))
+        if (sceneLoaded && !scene.gaussians.empty() && (!hasPreprocessed || std::memcmp(&pc, &prevPc, sizeof(PushConstant)) != 0))
         {
             const uint32_t initIndirect[14] = { 4u, 0u, 0u, 0u, 0u, 1u, 1u, 0u, 1u, 1u, 0u, 1u, 1u, 0u };
             cmd->writeBuffer(indirectBuffer, initIndirect, sizeof(initIndirect));
@@ -376,7 +479,7 @@ int main(int argc, char* argv[])
             prepState.addBindingSet(preprocessBindingSet);
             cmd->setComputeState(prepState);
             cmd->setPushConstants(&pc, sizeof(PushConstant));
-            cmd->dispatch((static_cast<uint32_t>(gaussians.size()) + 255u) / 256u);
+            cmd->dispatch((static_cast<uint32_t>(scene.gaussians.size()) + 255u) / 256u);
 
             nvrhi::ComputeState sortPrepState;
             sortPrepState.pipeline = prepareSortPipeline;
@@ -392,7 +495,7 @@ int main(int argc, char* argv[])
         nvrhi::utils::ClearColorAttachment(cmd, hdrFramebuffer, 0, nvrhi::Color(0.0f, 0.0f, 0.0f, 0.0f));
         nvrhi::utils::ClearDepthStencilAttachment(cmd, hdrFramebuffer, 1.0f, 0);
 
-        if (!gaussians.empty())
+        if (sceneLoaded && !scene.gaussians.empty())
         {
             nvrhi::GraphicsState state;
             state.pipeline = graphicsPipeline;
@@ -416,14 +519,17 @@ int main(int argc, char* argv[])
         blitArgs.instanceCount = 1;
         cmd->draw(blitArgs);
 
-        statsPanel->PushFrameSample(deltaTime, gaussians.size(), vpWidth, vpHeight);
+        statsPanel->PushFrameSample(deltaTime, scene.gaussians.size(), vpWidth, vpHeight);
 
         gs::ui::StatusBarInfo statusInfo;
         statusInfo.fps = 1.0f / deltaTime;
         statusInfo.frameTimeMs = deltaTime * 1000.0f;
-        statusInfo.gaussianCount = gaussians.size();
+        statusInfo.gaussianCount = scene.gaussians.size();
         statusInfo.viewportWidth = vpWidth;
         statusInfo.viewportHeight = vpHeight;
+        statusInfo.isLoading = isLoading;
+        statusInfo.loadProgress = loadProgress;
+        statusInfo.loadStage = loadStage;
 
         uiManager.Render(statusInfo);
 
@@ -432,6 +538,10 @@ int main(int argc, char* argv[])
 
         renderer.EndFrame();
     }
+
+    loadState.cancelRequested.store(true, std::memory_order_relaxed);
+    if (loadThread.joinable())
+        loadThread.join();
 
     device.waitIdle();
     imguiRenderer.ClearTextureCache();

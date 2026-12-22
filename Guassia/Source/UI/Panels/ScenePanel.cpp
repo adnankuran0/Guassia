@@ -24,8 +24,15 @@ void ScenePanel::OnRender()
     ImGui::Spacing();
 
     ImGui::TextColored(ThemeColors::TextMuted, "Asset Details");
-    ImGui::Text("Gaussians: %zu", m_SceneInfo.gaussianCount);
-    ImGui::Text("SH Degree: %d", m_SceneInfo.shDegree);
+    if (m_SceneInfo.isLoading)
+    {
+        ImGui::TextColored(ThemeColors::Accent, "Loading... (%.0f%%)", m_SceneInfo.loadProgress * 100.0f);
+    }
+    else
+    {
+        ImGui::Text("Gaussians: %zu", m_SceneInfo.gaussianCount);
+        ImGui::Text("SH Degree: %d", m_SceneInfo.shDegree);
+    }
     ImGui::TextColored(ThemeColors::TextMuted, "Path:");
     ImGui::TextWrapped("%s", m_SceneInfo.filePath.c_str());
 }

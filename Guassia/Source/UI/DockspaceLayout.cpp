@@ -188,6 +188,21 @@ void DockspaceLayout::RenderStatusBar(const StatusBarInfo& statusInfo)
         ImGui::TextColored(ThemeColors::TextMuted, "|");
         ImGui::SameLine(0.0f, 16.0f);
         ImGui::Text("FPS: %.1f (%.2f ms)", statusInfo.fps, statusInfo.frameTimeMs);
+
+        if (statusInfo.isLoading)
+        {
+            ImGui::SameLine(0.0f, 16.0f);
+            ImGui::TextColored(ThemeColors::TextMuted, "|");
+            ImGui::SameLine(0.0f, 16.0f);
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ThemeColors::Accent);
+            ImGui::ProgressBar(statusInfo.loadProgress, ImVec2(140.0f, 16.0f));
+            ImGui::PopStyleColor();
+            if (!statusInfo.loadStage.empty())
+            {
+                ImGui::SameLine(0.0f, 8.0f);
+                ImGui::TextColored(ThemeColors::TextMuted, "%s", statusInfo.loadStage.c_str());
+            }
+        }
     }
     ImGui::End();
 

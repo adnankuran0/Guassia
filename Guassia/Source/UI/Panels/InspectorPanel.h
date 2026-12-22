@@ -6,7 +6,7 @@ namespace gs::ui {
 
 struct RenderSettings
 {
-    float rotationSpeed = 1.0f;
+    float rotationSpeed = 0.0f;
     float modelScale = 1.0f;
     float gaussianScale = 1.0f;
     int shDegree = 3;
