@@ -21,6 +21,7 @@ public:
         return rawPtr;
     }
 
+    void SetOpenCallback(std::function<void()> callback) { m_OnOpenRequested = std::move(callback); }
     void SetExitCallback(std::function<void()> callback) { m_OnExitRequested = std::move(callback); }
     void RequestResetLayout() { m_Layout.RequestResetLayout(); }
 
@@ -30,6 +31,7 @@ public:
 private:
     std::vector<std::unique_ptr<IPanel>> m_Panels;
     DockspaceLayout m_Layout;
+    std::function<void()> m_OnOpenRequested;
     std::function<void()> m_OnExitRequested;
 };
 

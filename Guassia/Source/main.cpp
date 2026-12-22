@@ -43,14 +43,7 @@ struct PushConstant
 
 int main(int argc, char* argv[])
 {
-    if (argc <= 1) 
-    {
-        std::cout << "Please specify a .ply file!\n";
-        std::cin.get();
-        return -1;
-    }
-
-    std::string plyFilePath = argv[1];
+    std::string initialPlyPath = (argc > 1) ? argv[1] : "";
 
     gs::Window window(1280,720,"Guassia");
     gs::GraphicsContext context(window);
@@ -63,7 +56,7 @@ int main(int argc, char* argv[])
     struct AsyncLoadState
     {
         std::atomic<float> progress{ 0.0f };
-        std::atomic<bool> isLoading{ true };
+        std::atomic<bool> isLoading{ false };
         std::atomic<bool> readyToUpload{ false };
         std::atomic<bool> hasError{ false };
         std::atomic<bool> cancelRequested{ false };
@@ -74,39 +67,7 @@ int main(int argc, char* argv[])
     };
 
     AsyncLoadState loadState;
-    std::thread loadThread([&]()
-    {
-        try
-        {
-            auto loadedScene = gs::PLYLoader::LoadGaussianData(
-                plyFilePath,
-                [&](float progress, const std::string& stage)
-                {
-                    loadState.progress.store(progress, std::memory_order_relaxed);
-                    std::lock_guard<std::mutex> lock(loadState.mutex);
-                    loadState.stage = stage;
-                },
-                &loadState.cancelRequested);
-
-            if (!loadState.cancelRequested.load(std::memory_order_relaxed))
-            {
-                std::lock_guard<std::mutex> lock(loadState.mutex);
-                loadState.scene = std::move(loadedScene);
-                loadState.progress.store(0.95f, std::memory_order_relaxed);
-                loadState.stage = "Uploading to GPU...";
-            }
-        }
-        catch (const std::exception& e)
-        {
-            if (!loadState.cancelRequested.load(std::memory_order_relaxed))
-            {
-                std::lock_guard<std::mutex> lock(loadState.mutex);
-                loadState.errorMessage = e.what();
-                loadState.hasError.store(true, std::memory_order_release);
-            }
-        }
-        loadState.readyToUpload.store(true, std::memory_order_release);
-    });
+    std::thread loadThread;
 
     auto device = context.GetDevice();
     auto nvrhiDevice = context.GetNVRHIDevice();
@@ -312,14 +273,83 @@ int main(int argc, char* argv[])
     renderSettings.maxShDegree = 0;
 
     gs::ui::SceneInfo sceneInfo;
-    sceneInfo.filePath = plyFilePath;
-    sceneInfo.fileName = std::filesystem::path(plyFilePath).filename().string();
+    sceneInfo.filePath = "";
+    sceneInfo.fileName = "";
     sceneInfo.gaussianCount = 0;
     sceneInfo.shDegree = 0;
-    sceneInfo.isLoading = true;
+    sceneInfo.isLoading = false;
     sceneInfo.loadProgress = 0.0f;
 
+    auto startAsyncLoad = [&](const std::string& path)
+    {
+        if (path.empty())
+            return;
+
+        loadState.cancelRequested.store(true, std::memory_order_relaxed);
+        if (loadThread.joinable())
+            loadThread.join();
+
+        loadState.cancelRequested.store(false, std::memory_order_relaxed);
+        loadState.readyToUpload.store(false, std::memory_order_relaxed);
+        loadState.hasError.store(false, std::memory_order_relaxed);
+        loadState.progress.store(0.0f, std::memory_order_relaxed);
+        loadState.isLoading.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(loadState.mutex);
+            loadState.stage = "Starting...";
+            loadState.errorMessage.clear();
+            loadState.scene = {};
+        }
+
+        sceneInfo.filePath = path;
+        sceneInfo.fileName = std::filesystem::path(path).filename().string();
+        sceneInfo.isLoading = true;
+        sceneInfo.loadProgress = 0.0f;
+
+        loadThread = std::thread([&, path]()
+        {
+            try
+            {
+                auto loadedScene = gs::PLYLoader::LoadGaussianData(
+                    path,
+                    [&](float progress, const std::string& stage)
+                    {
+                        loadState.progress.store(progress, std::memory_order_relaxed);
+                        std::lock_guard<std::mutex> lock(loadState.mutex);
+                        loadState.stage = stage;
+                    },
+                    &loadState.cancelRequested);
+
+                if (!loadState.cancelRequested.load(std::memory_order_relaxed))
+                {
+                    std::lock_guard<std::mutex> lock(loadState.mutex);
+                    loadState.scene = std::move(loadedScene);
+                    loadState.progress.store(0.95f, std::memory_order_relaxed);
+                    loadState.stage = "Uploading to GPU...";
+                }
+            }
+            catch (const std::exception& e)
+            {
+                if (!loadState.cancelRequested.load(std::memory_order_relaxed))
+                {
+                    std::lock_guard<std::mutex> lock(loadState.mutex);
+                    loadState.errorMessage = e.what();
+                    loadState.hasError.store(true, std::memory_order_release);
+                }
+            }
+            loadState.readyToUpload.store(true, std::memory_order_release);
+        });
+    };
+
+    if (!initialPlyPath.empty())
+        startAsyncLoad(initialPlyPath);
+
+    bool openFileDialogRequested = false;
+
     gs::ui::UIManager uiManager;
+    uiManager.SetOpenCallback([&]() {
+        openFileDialogRequested = true;
+    });
     uiManager.SetExitCallback([&]() {
         glfwSetWindowShouldClose(window.GetHandle(), GLFW_TRUE);
     });
@@ -342,6 +372,14 @@ int main(int argc, char* argv[])
 
         glfwPollEvents();
 
+        if (openFileDialogRequested)
+        {
+            openFileDialogRequested = false;
+            std::string selectedPath = gs::utils::OpenPLYFileDialog();
+            if (!selectedPath.empty())
+                startAsyncLoad(selectedPath);
+        }
+
         if (loadState.readyToUpload.load(std::memory_order_acquire))
         {
             if (loadThread.joinable())
@@ -350,6 +388,9 @@ int main(int argc, char* argv[])
 
             if (!loadState.hasError.load(std::memory_order_acquire))
             {
+                if (sceneLoaded)
+                    device.waitIdle();
+
                 {
                     std::lock_guard<std::mutex> lock(loadState.mutex);
                     scene = std::move(loadState.scene);

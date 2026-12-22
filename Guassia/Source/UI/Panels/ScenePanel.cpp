@@ -15,7 +15,7 @@ void ScenePanel::OnRender()
     if (ImGui::TreeNodeEx("Gaussian Scene", rootFlags))
     {
         ImGuiTreeNodeFlags leafFlags = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_Selected | ImGuiTreeNodeFlags_SpanAvailWidth;
-        ImGui::TreeNodeEx(m_SceneInfo.fileName.empty() ? "Untitled.ply" : m_SceneInfo.fileName.c_str(), leafFlags);
+        ImGui::TreeNodeEx(m_SceneInfo.fileName.empty() ? "No scene loaded" : m_SceneInfo.fileName.c_str(), leafFlags);
         ImGui::TreePop();
     }
 
@@ -34,7 +34,7 @@ void ScenePanel::OnRender()
         ImGui::Text("SH Degree: %d", m_SceneInfo.shDegree);
     }
     ImGui::TextColored(ThemeColors::TextMuted, "Path:");
-    ImGui::TextWrapped("%s", m_SceneInfo.filePath.c_str());
+    ImGui::TextWrapped("%s", m_SceneInfo.filePath.empty() ? "None" : m_SceneInfo.filePath.c_str());
 }
 
 }

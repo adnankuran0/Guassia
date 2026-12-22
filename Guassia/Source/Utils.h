@@ -10,6 +10,7 @@ namespace gs::utils {
 
 std::filesystem::path GetExecutableDir();
 std::vector<uint8_t> ReadFile(const std::string& filename);
+std::string OpenPLYFileDialog();
 
 // Renderer utils
 nvrhi::ShaderHandle LoadShader(nvrhi::IDevice* nvrhiDevice, const std::filesystem::path& path, nvrhi::ShaderType type);

@@ -24,6 +24,7 @@ class DockspaceLayout
 public:
     void BeginDockspace(
         const std::vector<std::unique_ptr<IPanel>>& panels,
+        const std::function<void()>& onOpenRequested,
         const std::function<void()>& onExitRequested);
 
     void EndDockspace(const StatusBarInfo& statusInfo);
@@ -32,7 +33,10 @@ public:
 
 private:
     void BuildDefaultLayout(ImGuiID dockspaceId, ImVec2 dockspaceSize, const std::vector<std::unique_ptr<IPanel>>& panels);
-    void RenderMenuBar(const std::vector<std::unique_ptr<IPanel>>& panels, const std::function<void()>& onExitRequested);
+    void RenderMenuBar(
+        const std::vector<std::unique_ptr<IPanel>>& panels,
+        const std::function<void()>& onOpenRequested,
+        const std::function<void()>& onExitRequested);
     void RenderStatusBar(const StatusBarInfo& statusInfo);
 
 private:

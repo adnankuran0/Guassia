@@ -6,8 +6,15 @@ namespace gs::ui {
 
 void DockspaceLayout::BeginDockspace(
     const std::vector<std::unique_ptr<IPanel>>& panels,
+    const std::function<void()>& onOpenRequested,
     const std::function<void()>& onExitRequested)
 {
+    if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false))
+    {
+        if (onOpenRequested)
+            onOpenRequested();
+    }
+
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
 
     ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -30,7 +37,7 @@ void DockspaceLayout::BeginDockspace(
     ImGui::Begin("##GuassiaDockspaceHost", nullptr, hostFlags);
     ImGui::PopStyleVar(3);
 
-    RenderMenuBar(panels, onExitRequested);
+    RenderMenuBar(panels, onOpenRequested, onExitRequested);
 
     ImGuiID dockspaceId = ImGui::GetID("GuassiaMainDockspace");
     ImVec2 dockspaceSize = ImGui::GetContentRegionAvail();
@@ -112,6 +119,7 @@ void DockspaceLayout::BuildDefaultLayout(
 
 void DockspaceLayout::RenderMenuBar(
     const std::vector<std::unique_ptr<IPanel>>& panels,
+    const std::function<void()>& onOpenRequested,
     const std::function<void()>& onExitRequested)
 {
     if (!ImGui::BeginMenuBar())
@@ -119,6 +127,12 @@ void DockspaceLayout::RenderMenuBar(
 
     if (ImGui::BeginMenu("File"))
     {
+        if (ImGui::MenuItem("Open PLY...", "Ctrl+O"))
+        {
+            if (onOpenRequested)
+                onOpenRequested();
+        }
+        ImGui::Separator();
         if (ImGui::MenuItem("Exit", "Alt+F4"))
         {
             if (onExitRequested)
