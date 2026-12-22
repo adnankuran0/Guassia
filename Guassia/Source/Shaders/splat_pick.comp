@@ -1,0 +1,157 @@
+#version 450
+
+layout(local_size_x = 256) in;
+
+struct SplatData
+{
+    vec2 ndcCenter;
+    float ndcDepth;
+    float uvScale;
+    vec2 ndcAxis1;
+    vec2 ndcAxis2;
+    vec4 color;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer SplatDataBuf
+{
+    SplatData splats[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer IndicesBuf
+{
+    uint sortedIndices[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer IndirectBuf
+{
+    uint args[];
+};
+
+layout(std430, set = 0, binding = 3) writeonly buffer PickOutBuf
+{
+    float outData[4]; // [finalDepth, totalAlpha, hitCount, bestDepth]
+};
+
+layout(push_constant) uniform PickPC
+{
+    vec2 pickNdc;
+    float pad0;
+    float pad1;
+} pc;
+
+const uint MAX_HITS = 1024u;
+shared float s_Depth[MAX_HITS];
+shared float s_Alpha[MAX_HITS];
+shared uint s_HitCount;
+
+void main()
+{
+    uint tid = gl_LocalInvocationID.x;
+    if (tid == 0u)
+        s_HitCount = 0u;
+    barrier();
+
+    uint instanceCount = args[1];
+    for (uint i = tid; i < instanceCount; i += 256u)
+    {
+        uint idx = sortedIndices[i];
+        SplatData s = splats[idx];
+
+        vec2 d = pc.pickNdc - s.ndcCenter;
+        float maxExt = abs(s.ndcAxis1.x) + abs(s.ndcAxis2.x);
+        if (abs(d.x) > maxExt)
+            continue;
+        float maxExtY = abs(s.ndcAxis1.y) + abs(s.ndcAxis2.y);
+        if (abs(d.y) > maxExtY)
+            continue;
+
+        float det = s.ndcAxis1.x * s.ndcAxis2.y - s.ndcAxis1.y * s.ndcAxis2.x;
+        if (abs(det) < 1e-12)
+            continue;
+
+        float invDet = 1.0 / det;
+        vec2 c = vec2(
+            ( d.x * s.ndcAxis2.y - d.y * s.ndcAxis2.x) * invDet,
+            (-d.x * s.ndcAxis1.y + d.y * s.ndcAxis1.x) * invDet
+        );
+        if (abs(c.x) > 1.0 || abs(c.y) > 1.0)
+            continue;
+
+        vec2 uv = c * s.uvScale;
+        float r2 = dot(uv, uv);
+        if (r2 > 1.0)
+            continue;
+
+        float alpha = min(0.99, s.color.a * exp(-4.5 * r2));
+        if (alpha < 1.0 / 255.0)
+            continue;
+
+        uint slot = atomicAdd(s_HitCount, 1u);
+        if (slot < MAX_HITS)
+        {
+            s_Depth[slot] = s.ndcDepth;
+            s_Alpha[slot] = alpha;
+        }
+    }
+
+    barrier();
+
+    if (tid == 0u)
+    {
+        uint n = min(s_HitCount, MAX_HITS);
+        if (n == 0u)
+        {
+            outData[0] = 1.0;
+            outData[1] = 0.0;
+            outData[2] = 0.0;
+            outData[3] = 1.0;
+            return;
+        }
+
+        // Insertion sort front-to-back (ascending ndcDepth)
+        for (uint i = 1u; i < n; ++i)
+        {
+            float keyD = s_Depth[i];
+            float keyA = s_Alpha[i];
+            int j = int(i) - 1;
+            while (j >= 0 && s_Depth[j] > keyD)
+            {
+                s_Depth[j + 1] = s_Depth[j];
+                s_Alpha[j + 1] = s_Alpha[j];
+                j--;
+            }
+            s_Depth[j + 1] = keyD;
+            s_Alpha[j + 1] = keyA;
+        }
+
+        float T = 1.0;
+        float bestWeight = -1.0;
+        float bestDepth = s_Depth[0];
+        float medianDepth = s_Depth[0];
+        bool foundMedian = false;
+
+        for (uint i = 0u; i < n; ++i)
+        {
+            float a = s_Alpha[i];
+            float w = T * a;
+            if (w > bestWeight)
+            {
+                bestWeight = w;
+                bestDepth = s_Depth[i];
+            }
+
+            T *= (1.0 - a);
+            if (!foundMedian && T <= 0.5)
+            {
+                medianDepth = s_Depth[i];
+                foundMedian = true;
+            }
+        }
+
+        float totalAlpha = 1.0 - T;
+        outData[0] = foundMedian ? medianDepth : bestDepth;
+        outData[1] = totalAlpha;
+        outData[2] = float(n);
+        outData[3] = bestDepth;
+    }
+}

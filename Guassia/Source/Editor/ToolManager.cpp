@@ -41,9 +41,11 @@ void ToolManager::HandleGlobalShortcuts(bool viewportActive, SplatEditor& editor
         editor.QueueInvertSelection();
     else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
     {
-        if (auto* tool = GetActiveTool())
+        auto* tool = GetActiveTool();
+        if (tool)
             tool->OnCancel();
-        editor.QueueClearSelection();
+        if (!tool || tool->ClearsSelectionOnCancel())
+            editor.QueueClearSelection();
     }
     else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))
     {
@@ -57,6 +59,8 @@ void ToolManager::HandleGlobalShortcuts(bool viewportActive, SplatEditor& editor
             SetActiveTool(1);
         else if (ImGui::IsKeyPressed(ImGuiKey_3, false) || ImGui::IsKeyPressed(ImGuiKey_L, false))
             SetActiveTool(2);
+        else if (ImGui::IsKeyPressed(ImGuiKey_4, false) || ImGui::IsKeyPressed(ImGuiKey_M, false))
+            SetActiveTool(3);
     }
 }
 

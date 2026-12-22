@@ -29,6 +29,7 @@
 #include "Editor/SplatEditor.h"
 #include "Editor/ToolManager.h"
 #include "Editor/SelectionTools.h"
+#include "Editor/MeasureTool.h"
 
 #include "glm/glm.hpp"
 #include "glm/gtc/matrix_transform.hpp"
@@ -104,6 +105,7 @@ int main(int argc, char* argv[])
     toolManager.RegisterTool<gs::editor::SelectBoxTool>();
     toolManager.RegisterTool<gs::editor::SelectBrushTool>();
     toolManager.RegisterTool<gs::editor::SelectLassoTool>();
+    toolManager.RegisterTool<gs::editor::MeasureTool>();
 
     PushConstant pc;
 
@@ -469,6 +471,7 @@ int main(int argc, char* argv[])
 
                 gpuSorter = std::make_unique<gs::GPUSorter>(nvrhiDevice, static_cast<uint32_t>(gaussians.size()), indirectBuffer);
                 splatEditor.OnSceneLoaded(gaussianBuffer, static_cast<uint32_t>(gaussians.size()));
+                splatEditor.SetPickSceneBuffers(splatDataBuffer.Get(), gpuSorter->GetSortedIndicesBuffer(), indirectBuffer.Get());
 
                 nvrhi::BindingSetDesc preprocessSetDesc;
                 preprocessSetDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(PushConstant)));
@@ -538,6 +541,7 @@ int main(int argc, char* argv[])
         float aspect = static_cast<float>(vpWidth) / static_cast<float>(vpHeight);
         glm::mat4 modelView = camera.View() * model;
         glm::mat4 proj = camera.Proj(aspect);
+        viewportPanel->SetCameraMatrices(modelView, proj);
         glm::vec3 camPosLocal = glm::vec3(glm::inverse(model) * glm::vec4(camera.GetPosition(), 1.0f));
 
         pc.modelView = modelView;
@@ -560,6 +564,11 @@ int main(int argc, char* argv[])
                 depthState.viewport.addViewportAndScissorRect(nvrhi::Viewport(static_cast<float>(vpWidth), static_cast<float>(vpHeight)));
                 cmd->setGraphicsState(depthState);
                 cmd->drawIndirect(0, 1);
+            }
+
+            if (splatEditor.HasPendingDepthPick() && hasPreprocessed)
+            {
+                splatEditor.ExecuteDepthPick(cmd);
             }
 
             if (splatEditor.ExecutePendingEdits(cmd, modelView, pc.proj, pc.viewport))
@@ -634,6 +643,7 @@ int main(int argc, char* argv[])
         imguiRenderer.Render(cmd, currentFB);
 
         renderer.EndFrame();
+        splatEditor.NotifyDepthPickSubmitted();
     }
 
     loadState.cancelRequested.store(true, std::memory_order_relaxed);

@@ -3,6 +3,7 @@
 #include <string>
 #include "UI/IPanel.h"
 #include "nvrhi/nvrhi.h"
+#include "glm/glm.hpp"
 
 namespace gs::editor {
 class SplatEditor;
@@ -28,6 +29,11 @@ public:
         m_Editor = editor;
         m_ToolManager = toolManager;
     }
+    void SetCameraMatrices(const glm::mat4& modelView, const glm::mat4& proj)
+    {
+        m_ModelView = modelView;
+        m_Proj = proj;
+    }
     void SetLoadingState(
         bool isLoading,
         float progress,
@@ -50,6 +56,8 @@ private:
     uint32_t m_Height = 720;
     bool m_IsHovered = false;
     bool m_IsFocused = false;
+    glm::mat4 m_ModelView = glm::mat4(1.0f);
+    glm::mat4 m_Proj = glm::mat4(1.0f);
     bool m_IsLoading = false;
     float m_LoadProgress = 0.0f;
     std::string m_LoadStage;

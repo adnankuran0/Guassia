@@ -2,6 +2,8 @@
 #include "Utils.h"
 #include "nvrhi/vulkan.h"
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 
 namespace gs::editor {
 
@@ -39,6 +41,40 @@ void SplatEditor::Initialize(nvrhi::IDevice* device, const std::filesystem::path
     lassoDesc.initialState = nvrhi::ResourceStates::ShaderResource;
     lassoDesc.keepInitialState = true;
     m_LassoBuffer = m_Device->createBuffer(lassoDesc);
+
+    m_PickShader = gs::utils::LoadShader(m_Device, shaderDir / "splat_pick.comp.spv", nvrhi::ShaderType::Compute);
+
+    nvrhi::BindingLayoutDesc pickLayoutDesc;
+    pickLayoutDesc.visibility = nvrhi::ShaderType::Compute;
+    pickLayoutDesc.bindingOffsets = zeroOffsets;
+    pickLayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, 16));
+    pickLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0));
+    pickLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1));
+    pickLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(2));
+    pickLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(3));
+    m_PickLayout = m_Device->createBindingLayout(pickLayoutDesc);
+
+    nvrhi::ComputePipelineDesc pickPipeDesc;
+    pickPipeDesc.CS = m_PickShader;
+    pickPipeDesc.addBindingLayout(m_PickLayout);
+    m_PickPipeline = m_Device->createComputePipeline(pickPipeDesc);
+
+    nvrhi::BufferDesc pickResultDesc;
+    pickResultDesc.byteSize = 16;
+    pickResultDesc.structStride = sizeof(float);
+    pickResultDesc.canHaveUAVs = true;
+    pickResultDesc.initialState = nvrhi::ResourceStates::UnorderedAccess;
+    pickResultDesc.keepInitialState = true;
+    m_PickResultBuffer = m_Device->createBuffer(pickResultDesc);
+
+    nvrhi::BufferDesc pickStagingDesc;
+    pickStagingDesc.byteSize = 16;
+    pickStagingDesc.cpuAccess = nvrhi::CpuAccessMode::Read;
+    pickStagingDesc.initialState = nvrhi::ResourceStates::CopyDest;
+    pickStagingDesc.keepInitialState = true;
+    m_PickStagingBuffer = m_Device->createBuffer(pickStagingDesc);
+
+    m_PickQuery = m_Device->createEventQuery();
 }
 
 void SplatEditor::RebuildEditBindingSet()
@@ -59,9 +95,37 @@ void SplatEditor::RebuildEditBindingSet()
     m_EditBindingSet = m_Device->createBindingSet(setDesc, m_EditLayout);
 }
 
+void SplatEditor::RebuildPickBindingSet()
+{
+    if (!m_Device || !m_PickLayout || !m_PickSplatDataBuffer || !m_PickSortedIndicesBuffer || !m_PickIndirectBuffer || !m_PickResultBuffer)
+    {
+        m_PickBindingSet = nullptr;
+        return;
+    }
+
+    nvrhi::BindingSetDesc setDesc;
+    setDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, 16));
+    setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, m_PickSplatDataBuffer));
+    setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, m_PickSortedIndicesBuffer));
+    setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, m_PickIndirectBuffer));
+    setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(3, m_PickResultBuffer));
+    m_PickBindingSet = m_Device->createBindingSet(setDesc, m_PickLayout);
+}
+
+void SplatEditor::SetPickSceneBuffers(nvrhi::IBuffer* splatDataBuffer, nvrhi::IBuffer* sortedIndicesBuffer, nvrhi::IBuffer* indirectBuffer)
+{
+    m_PickSplatDataBuffer = splatDataBuffer;
+    m_PickSortedIndicesBuffer = sortedIndicesBuffer;
+    m_PickIndirectBuffer = indirectBuffer;
+    RebuildPickBindingSet();
+}
+
 void SplatEditor::OnSceneLoaded(nvrhi::IBuffer* gaussianBuffer, uint32_t gaussianCount)
 {
     m_PendingEdits.clear();
+    m_DepthPickPending = false;
+    m_DepthPickRecorded = false;
+    m_DepthPickInFlight = false;
     m_GaussianBuffer = gaussianBuffer;
     m_GaussianCount = gaussianCount;
 
@@ -102,9 +166,102 @@ bool SplatEditor::HasPendingSpatialEditsRequiringDepth() const
     return false;
 }
 
+void SplatEditor::RequestDepthPick(uint32_t x, uint32_t y, const glm::mat4& modelView, const glm::mat4& proj, const glm::vec2& viewport)
+{
+    if (!HasScene() || m_DepthPickInFlight)
+        return;
+
+    m_DepthPickPending = true;
+    m_PickX = x;
+    m_PickY = y;
+    m_PickModelView = modelView;
+    m_PickProj = proj;
+    m_PickViewport = viewport;
+}
+
+void SplatEditor::ExecuteDepthPick(nvrhi::ICommandList* cmd)
+{
+    if (!m_DepthPickPending || !m_PickPipeline || !m_PickBindingSet || !m_PickResultBuffer || !m_PickStagingBuffer || !m_PickQuery)
+        return;
+
+    const float ndcX = ((static_cast<float>(m_PickX) + 0.5f) / m_PickViewport.x) * 2.0f - 1.0f;
+    const float ndcY = 1.0f - ((static_cast<float>(m_PickY) + 0.5f) / m_PickViewport.y) * 2.0f;
+    const float pc[4] = { ndcX, ndcY, 0.0f, 0.0f };
+
+    nvrhi::ComputeState state;
+    state.pipeline = m_PickPipeline;
+    state.addBindingSet(m_PickBindingSet);
+    cmd->setComputeState(state);
+    cmd->setPushConstants(pc, sizeof(pc));
+    cmd->dispatch(1u);
+
+    cmd->copyBuffer(m_PickStagingBuffer, 0, m_PickResultBuffer, 0, 16);
+    m_DepthPickPending = false;
+    m_DepthPickRecorded = true;
+}
+
+void SplatEditor::NotifyDepthPickSubmitted()
+{
+    if (!m_DepthPickRecorded || !m_Device || !m_PickQuery)
+        return;
+
+    m_Device->setEventQuery(m_PickQuery, nvrhi::CommandQueue::Graphics);
+    m_DepthPickRecorded = false;
+    m_DepthPickInFlight = true;
+}
+
+bool SplatEditor::ConsumeDepthPickResult(glm::vec3& outLocalPos)
+{
+    if (!m_DepthPickInFlight || !m_Device || !m_PickStagingBuffer || !m_PickQuery)
+        return false;
+
+    if (!m_Device->pollEventQuery(m_PickQuery))
+        return false;
+
+    m_Device->resetEventQuery(m_PickQuery);
+    m_DepthPickInFlight = false;
+
+    void* mapped = m_Device->mapBuffer(m_PickStagingBuffer, nvrhi::CpuAccessMode::Read);
+    if (!mapped)
+        return false;
+
+    float data[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+    std::memcpy(data, mapped, sizeof(data));
+    m_Device->unmapBuffer(m_PickStagingBuffer);
+
+    const float depth = data[0];
+    const float totalAlpha = data[1];
+    if (totalAlpha < 0.1f || depth <= 0.0f || depth >= 0.99999f || m_PickViewport.x <= 0.0f || m_PickViewport.y <= 0.0f)
+        return false;
+
+    const float ndcX = ((static_cast<float>(m_PickX) + 0.5f) / m_PickViewport.x) * 2.0f - 1.0f;
+    const float ndcY = 1.0f - ((static_cast<float>(m_PickY) + 0.5f) / m_PickViewport.y) * 2.0f;
+    const glm::vec4 ndc(ndcX, ndcY, depth, 1.0f);
+    const glm::mat4 invViewProj = glm::inverse(m_PickProj * m_PickModelView);
+    glm::vec4 world = invViewProj * ndc;
+    if (std::fabs(world.w) <= 1e-6f)
+        return false;
+
+    outLocalPos = glm::vec3(world) / world.w;
+    return true;
+}
+
 void SplatEditor::Shutdown()
 {
     m_PendingEdits.clear();
+    m_DepthPickPending = false;
+    m_DepthPickRecorded = false;
+    m_DepthPickInFlight = false;
+    m_PickQuery = nullptr;
+    m_PickStagingBuffer = nullptr;
+    m_PickResultBuffer = nullptr;
+    m_PickBindingSet = nullptr;
+    m_PickSplatDataBuffer = nullptr;
+    m_PickSortedIndicesBuffer = nullptr;
+    m_PickIndirectBuffer = nullptr;
+    m_PickPipeline = nullptr;
+    m_PickLayout = nullptr;
+    m_PickShader = nullptr;
     m_EditBindingSet = nullptr;
     m_GaussianBuffer = nullptr;
     m_DepthTexture = nullptr;

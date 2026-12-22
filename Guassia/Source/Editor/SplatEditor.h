@@ -16,6 +16,7 @@ public:
     void Initialize(nvrhi::IDevice* device, const std::filesystem::path& shaderDir);
     void OnSceneLoaded(nvrhi::IBuffer* gaussianBuffer, uint32_t gaussianCount);
     void SetDepthTexture(nvrhi::ITexture* depthTex, nvrhi::ISampler* sampler);
+    void SetPickSceneBuffers(nvrhi::IBuffer* splatDataBuffer, nvrhi::IBuffer* sortedIndicesBuffer, nvrhi::IBuffer* indirectBuffer);
     void Shutdown();
 
     nvrhi::IBuffer* GetStateBuffer() const { return m_StateBuffer.Get(); }
@@ -25,6 +26,12 @@ public:
     bool IsXRay() const { return m_XRay; }
     void SetXRay(bool xray) { m_XRay = xray; }
     bool HasPendingSpatialEditsRequiringDepth() const;
+
+    void RequestDepthPick(uint32_t x, uint32_t y, const glm::mat4& modelView, const glm::mat4& proj, const glm::vec2& viewport);
+    bool HasPendingDepthPick() const { return m_DepthPickPending; }
+    void ExecuteDepthPick(nvrhi::ICommandList* cmd);
+    void NotifyDepthPickSubmitted();
+    bool ConsumeDepthPickResult(glm::vec3& outLocalPos);
 
     void QueueEdit(const EditCommand& cmd);
     void QueueSelectAll();
@@ -40,6 +47,7 @@ public:
 
 private:
     void RebuildEditBindingSet();
+    void RebuildPickBindingSet();
 
     struct EditPushConstant
     {
@@ -69,8 +77,27 @@ private:
     nvrhi::ISampler* m_DepthSampler = nullptr;
     nvrhi::BufferHandle m_StateBuffer;
     nvrhi::BufferHandle m_LassoBuffer;
+    nvrhi::ShaderHandle m_PickShader;
+    nvrhi::BindingLayoutHandle m_PickLayout;
+    nvrhi::ComputePipelineHandle m_PickPipeline;
+    nvrhi::BindingSetHandle m_PickBindingSet;
+    nvrhi::IBuffer* m_PickSplatDataBuffer = nullptr;
+    nvrhi::IBuffer* m_PickSortedIndicesBuffer = nullptr;
+    nvrhi::IBuffer* m_PickIndirectBuffer = nullptr;
+    nvrhi::BufferHandle m_PickResultBuffer;
+    nvrhi::BufferHandle m_PickStagingBuffer;
+    nvrhi::EventQueryHandle m_PickQuery;
     uint32_t m_GaussianCount = 0;
     bool m_XRay = true;
+
+    bool m_DepthPickPending = false;
+    bool m_DepthPickRecorded = false;
+    bool m_DepthPickInFlight = false;
+    uint32_t m_PickX = 0;
+    uint32_t m_PickY = 0;
+    glm::mat4 m_PickModelView = glm::mat4(1.0f);
+    glm::mat4 m_PickProj = glm::mat4(1.0f);
+    glm::vec2 m_PickViewport = glm::vec2(1.0f);
 
     std::vector<EditCommand> m_PendingEdits;
 };
