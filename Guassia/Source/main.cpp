@@ -31,6 +31,8 @@
 #include "Editor/SelectionTools.h"
 #include "Editor/MeasureTool.h"
 #include "Editor/FocusTool.h"
+#include "Physics/VoxelGrid.h"
+#include "Physics/FPSController.h"
 
 #include "glm/glm.hpp"
 #include "glm/gtc/matrix_transform.hpp"
@@ -57,6 +59,9 @@ int main(int argc, char* argv[])
     gs::ImGuiRenderer imguiRenderer(context, window);
     gs::Camera camera;
     gs::CameraController cameraController(camera,window);
+    gs::physics::VoxelBuildSettings voxelSettings;
+    gs::physics::VoxelGrid voxelGrid;
+    gs::physics::FPSController fpsController(camera, window, voxelGrid);
 
     struct AsyncLoadState
     {
@@ -69,6 +74,7 @@ int main(int argc, char* argv[])
         std::string stage = "Starting...";
         std::string errorMessage;
         gs::GaussianScene scene;
+        gs::physics::VoxelGrid voxelGrid;
     };
 
     AsyncLoadState loadState;
@@ -336,6 +342,7 @@ int main(int argc, char* argv[])
             loadState.stage = "Starting...";
             loadState.errorMessage.clear();
             loadState.scene = {};
+            loadState.voxelGrid.Clear();
         }
 
         sceneInfo.filePath = path;
@@ -343,7 +350,8 @@ int main(int argc, char* argv[])
         sceneInfo.isLoading = true;
         sceneInfo.loadProgress = 0.0f;
 
-        loadThread = std::thread([&, path]()
+        const gs::physics::VoxelBuildSettings buildSettingsCopy = voxelSettings;
+        loadThread = std::thread([&, path, buildSettingsCopy]()
         {
             try
             {
@@ -359,10 +367,23 @@ int main(int argc, char* argv[])
 
                 if (!loadState.cancelRequested.load(std::memory_order_relaxed))
                 {
-                    std::lock_guard<std::mutex> lock(loadState.mutex);
-                    loadState.scene = std::move(loadedScene);
-                    loadState.progress.store(0.95f, std::memory_order_relaxed);
-                    loadState.stage = "Uploading to GPU...";
+                    {
+                        loadState.progress.store(0.92f, std::memory_order_relaxed);
+                        std::lock_guard<std::mutex> lock(loadState.mutex);
+                        loadState.stage = "Building collision voxels...";
+                    }
+
+                    gs::physics::VoxelGrid builtVoxels;
+                    builtVoxels.Build(loadedScene.gaussians, buildSettingsCopy, &loadState.cancelRequested);
+
+                    if (!loadState.cancelRequested.load(std::memory_order_relaxed))
+                    {
+                        std::lock_guard<std::mutex> lock(loadState.mutex);
+                        loadState.scene = std::move(loadedScene);
+                        loadState.voxelGrid = std::move(builtVoxels);
+                        loadState.progress.store(0.95f, std::memory_order_relaxed);
+                        loadState.stage = "Uploading to GPU...";
+                    }
                 }
             }
             catch (const std::exception& e)
@@ -382,6 +403,25 @@ int main(int argc, char* argv[])
         startAsyncLoad(initialPlyPath);
 
     bool openFileDialogRequested = false;
+    bool sceneLoaded = false;
+    gs::GaussianScene scene;
+    glm::mat4 currentModel = glm::mat4(1.0f);
+
+    auto toggleFPSMode = [&]()
+    {
+        if (!fpsController.IsActive())
+            cameraController.CancelNavigation();
+        fpsController.Toggle(currentModel);
+    };
+
+    auto rebuildVoxels = [&]()
+    {
+        if (sceneLoaded && !scene.gaussians.empty())
+        {
+            voxelGrid.Build(scene.gaussians, voxelSettings);
+            fpsController.OnSceneLoaded(currentModel);
+        }
+    };
 
     gs::ui::UIManager uiManager;
     uiManager.SetOpenCallback([&]() {
@@ -392,16 +432,18 @@ int main(int argc, char* argv[])
     });
     auto* viewportPanel = uiManager.RegisterPanel<gs::ui::ViewportPanel>();
     viewportPanel->SetEditorContext(&splatEditor, &toolManager);
+    viewportPanel->SetPhysicsContext(&fpsController, &voxelGrid, toggleFPSMode);
     uiManager.RegisterPanel<gs::ui::ScenePanel>(sceneInfo);
     auto* inspectorPanel = uiManager.RegisterPanel<gs::ui::InspectorPanel>(renderSettings, camera);
     inspectorPanel->SetEditorContext(&splatEditor, &toolManager);
+    inspectorPanel->SetPhysicsContext(&fpsController, &voxelGrid, &voxelSettings, toggleFPSMode, rebuildVoxels);
     auto* statsPanel = uiManager.RegisterPanel<gs::ui::StatsPanel>();
 
     float lastTime = (float)glfwGetTime();
     PushConstant prevPc{};
     bool hasPreprocessed = false;
-    bool sceneLoaded = false;
-    gs::GaussianScene scene;
+    bool prevTabDown = false;
+    bool prevEscDown = false;
 
     while (!window.ShouldClose())
     {
@@ -433,6 +475,7 @@ int main(int argc, char* argv[])
                 {
                     std::lock_guard<std::mutex> lock(loadState.mutex);
                     scene = std::move(loadState.scene);
+                    voxelGrid = std::move(loadState.voxelGrid);
                 }
 
                 const auto& gaussians = scene.gaussians;
@@ -498,6 +541,7 @@ int main(int argc, char* argv[])
                 sceneInfo.shDegree = scene.shDegree;
                 hasPreprocessed = false;
                 sceneLoaded = true;
+                fpsController.OnSceneLoaded(currentModel);
             }
 
             loadState.progress.store(1.0f, std::memory_order_relaxed);
@@ -519,7 +563,26 @@ int main(int argc, char* argv[])
         sceneInfo.loadProgress = loadProgress;
         viewportPanel->SetLoadingState(isLoading, loadProgress, loadStage, sceneInfo.fileName, loadError);
 
-        cameraController.OnUpdate(deltaTime, viewportPanel->IsHovered());
+        const bool tabDown = glfwGetKey(window.GetHandle(), GLFW_KEY_TAB) == GLFW_PRESS;
+        const bool escDown = glfwGetKey(window.GetHandle(), GLFW_KEY_ESCAPE) == GLFW_PRESS;
+        const bool tabPressed = tabDown && !prevTabDown;
+        const bool escPressed = escDown && !prevEscDown;
+        prevTabDown = tabDown;
+        prevEscDown = escDown;
+
+        if (tabPressed && !ImGui::GetIO().WantTextInput)
+            toggleFPSMode();
+        if (escPressed && fpsController.IsActive())
+            fpsController.Exit();
+
+        float t = (float)glfwGetTime();
+        currentModel = glm::rotate(glm::mat4(1.0f), t * renderSettings.rotationSpeed, glm::vec3(0.0f, 1.0f, 0.0f));
+        currentModel = glm::scale(currentModel, glm::vec3(renderSettings.modelScale));
+
+        if (fpsController.IsActive())
+            fpsController.OnUpdate(deltaTime, currentModel);
+        else
+            cameraController.OnUpdate(deltaTime, viewportPanel->IsHovered());
         uiManager.OnUpdate(deltaTime);
 
         if (!renderer.BeginFrame(window))
@@ -536,9 +599,7 @@ int main(int argc, char* argv[])
         auto* cmd = renderer.GetCommandList();
         nvrhi::IFramebuffer* currentFB = renderer.GetCurrentFramebuffer();
 
-        float t = (float)glfwGetTime();
-        glm::mat4 model = glm::rotate(glm::mat4(1.0f), t * renderSettings.rotationSpeed, glm::vec3(0.0f, 1.0f, 0.0f));
-        model = glm::scale(model, glm::vec3(renderSettings.modelScale));
+        const glm::mat4& model = currentModel;
 
         float aspect = static_cast<float>(vpWidth) / static_cast<float>(vpHeight);
         glm::mat4 modelView = camera.View() * model;

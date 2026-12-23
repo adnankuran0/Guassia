@@ -64,6 +64,18 @@ void CameraController::ClearOrbitTarget()
     m_IsOrbiting = false;
 }
 
+void CameraController::CancelNavigation()
+{
+    if (m_IsNavigating)
+    {
+        m_IsNavigating = false;
+        glfwSetInputMode(m_Window.GetHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+        ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+    }
+    m_IsOrbiting = false;
+    m_FocusAnimActive = false;
+}
+
 void CameraController::OnUpdate(float dt, bool allowNavigation)
 {
     auto handle = m_Window.GetHandle();
@@ -139,6 +151,7 @@ void CameraController::OnUpdate(float dt, bool allowNavigation)
         {
             m_IsNavigating = true;
             glfwSetInputMode(handle, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+            ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse;
             double x, y;
             glfwGetCursorPos(handle, &x, &y);
             m_LastMouseX = x;
@@ -171,6 +184,7 @@ void CameraController::OnUpdate(float dt, bool allowNavigation)
     {
         m_IsNavigating = false;
         glfwSetInputMode(handle, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+        ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
     }
 }
 

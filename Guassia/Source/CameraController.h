@@ -14,6 +14,7 @@ public:
 	void FocusOn(const glm::vec3& worldTarget, float desiredDistance = 0.0f);
 	void ZoomTowardTarget(float scrollDelta);
 	void ClearOrbitTarget();
+	void CancelNavigation();
 	bool HasOrbitTarget() const { return m_HasOrbitTarget; }
 	const glm::vec3& GetOrbitTarget() const { return m_OrbitTarget; }
 

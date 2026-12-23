@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include "UI/IPanel.h"
 #include "nvrhi/nvrhi.h"
@@ -8,6 +9,11 @@
 namespace gs::editor {
 class SplatEditor;
 class ToolManager;
+}
+
+namespace gs::physics {
+class FPSController;
+class VoxelGrid;
 }
 
 namespace gs::ui {
@@ -28,6 +34,15 @@ public:
     {
         m_Editor = editor;
         m_ToolManager = toolManager;
+    }
+    void SetPhysicsContext(
+        gs::physics::FPSController* fpsController,
+        const gs::physics::VoxelGrid* voxelGrid,
+        std::function<void()> onToggleFPS = {})
+    {
+        m_FPSController = fpsController;
+        m_VoxelGrid = voxelGrid;
+        m_OnToggleFPS = std::move(onToggleFPS);
     }
     void SetCameraMatrices(const glm::mat4& model, const glm::mat4& modelView, const glm::mat4& proj)
     {
@@ -53,10 +68,14 @@ private:
     nvrhi::ITexture* m_Texture = nullptr;
     gs::editor::SplatEditor* m_Editor = nullptr;
     gs::editor::ToolManager* m_ToolManager = nullptr;
+    gs::physics::FPSController* m_FPSController = nullptr;
+    const gs::physics::VoxelGrid* m_VoxelGrid = nullptr;
+    std::function<void()> m_OnToggleFPS;
     uint32_t m_Width = 1280;
     uint32_t m_Height = 720;
     bool m_IsHovered = false;
     bool m_IsFocused = false;
+    size_t m_LastSelectionTool = 0;
     glm::mat4 m_Model = glm::mat4(1.0f);
     glm::mat4 m_ModelView = glm::mat4(1.0f);
     glm::mat4 m_Proj = glm::mat4(1.0f);
