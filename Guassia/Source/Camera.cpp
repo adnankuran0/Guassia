@@ -34,3 +34,20 @@ glm::mat4 Camera::Proj(float aspect) const
 	proj[1][1] *= -1.0f; // vulkan y flip
 	return proj;
 }
+
+void Camera::SetYawPitch(float yaw, float pitch)
+{
+	m_Yaw = yaw;
+	m_Pitch = glm::clamp(pitch, -89.0f, 89.0f);
+}
+
+void Camera::LookAt(const glm::vec3& target)
+{
+	glm::vec3 diff = target - m_Position;
+	float len = glm::length(diff);
+	if (len < 1e-5f)
+		return;
+	glm::vec3 dir = diff / len;
+	m_Pitch = glm::clamp(glm::degrees(std::asin(glm::clamp(dir.y, -1.0f, 1.0f))), -89.0f, 89.0f);
+	m_Yaw = glm::degrees(std::atan2(dir.z, dir.x));
+}

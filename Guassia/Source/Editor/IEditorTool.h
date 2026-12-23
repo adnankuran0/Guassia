@@ -13,6 +13,7 @@ struct ViewportInput
     glm::vec2 mousePos = glm::vec2(0.0f);     // Viewport pixel coordinates (top-left origin)
     glm::vec2 imageMin = glm::vec2(0.0f);     // ImGui screen-space top-left of viewport image
     glm::vec2 viewportSize = glm::vec2(1.0f); // Viewport image size in pixels
+    glm::mat4 model = glm::mat4(1.0f);
     glm::mat4 modelView = glm::mat4(1.0f);
     glm::mat4 proj = glm::mat4(1.0f);
     bool isHovered = false;

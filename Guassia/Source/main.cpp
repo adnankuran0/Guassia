@@ -30,6 +30,7 @@
 #include "Editor/ToolManager.h"
 #include "Editor/SelectionTools.h"
 #include "Editor/MeasureTool.h"
+#include "Editor/FocusTool.h"
 
 #include "glm/glm.hpp"
 #include "glm/gtc/matrix_transform.hpp"
@@ -106,6 +107,7 @@ int main(int argc, char* argv[])
     toolManager.RegisterTool<gs::editor::SelectBrushTool>();
     toolManager.RegisterTool<gs::editor::SelectLassoTool>();
     toolManager.RegisterTool<gs::editor::MeasureTool>();
+    toolManager.RegisterTool<gs::editor::FocusTool>(cameraController);
 
     PushConstant pc;
 
@@ -541,7 +543,7 @@ int main(int argc, char* argv[])
         float aspect = static_cast<float>(vpWidth) / static_cast<float>(vpHeight);
         glm::mat4 modelView = camera.View() * model;
         glm::mat4 proj = camera.Proj(aspect);
-        viewportPanel->SetCameraMatrices(modelView, proj);
+        viewportPanel->SetCameraMatrices(model, modelView, proj);
         glm::vec3 camPosLocal = glm::vec3(glm::inverse(model) * glm::vec4(camera.GetPosition(), 1.0f));
 
         pc.modelView = modelView;

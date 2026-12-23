@@ -14,6 +14,10 @@ public:
 	glm::vec3 Right() const;
 	void SetPosition(const glm::vec3& pos) { m_Position = pos; }
 	const glm::vec3& GetPosition() const { return m_Position; }
+	void SetYawPitch(float yaw, float pitch);
+	float GetYaw() const { return m_Yaw; }
+	float GetPitch() const { return m_Pitch; }
+	void LookAt(const glm::vec3& target);
 	void Move(const glm::vec3& delta) { m_Position += delta; }
 	void Rotate(float deltaYaw, float deltaPitch)
 	{

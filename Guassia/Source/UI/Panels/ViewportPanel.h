@@ -29,8 +29,9 @@ public:
         m_Editor = editor;
         m_ToolManager = toolManager;
     }
-    void SetCameraMatrices(const glm::mat4& modelView, const glm::mat4& proj)
+    void SetCameraMatrices(const glm::mat4& model, const glm::mat4& modelView, const glm::mat4& proj)
     {
+        m_Model = model;
         m_ModelView = modelView;
         m_Proj = proj;
     }
@@ -56,6 +57,7 @@ private:
     uint32_t m_Height = 720;
     bool m_IsHovered = false;
     bool m_IsFocused = false;
+    glm::mat4 m_Model = glm::mat4(1.0f);
     glm::mat4 m_ModelView = glm::mat4(1.0f);
     glm::mat4 m_Proj = glm::mat4(1.0f);
     bool m_IsLoading = false;

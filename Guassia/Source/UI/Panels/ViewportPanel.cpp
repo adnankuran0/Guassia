@@ -122,11 +122,12 @@ void ViewportPanel::OnRender()
         input.mousePos = glm::vec2(io.MousePos.x - imageMin.x, io.MousePos.y - imageMin.y);
         input.imageMin = glm::vec2(imageMin.x, imageMin.y);
         input.viewportSize = glm::vec2(imageSize.x, imageSize.y);
+        input.model = m_Model;
         input.modelView = m_ModelView;
         input.proj = m_Proj;
-        input.isHovered = imageHovered && !toolbarHovered && !io.MouseDown[1];
-        input.leftDown = io.MouseDown[0] && !io.MouseDown[1];
-        input.leftClicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.MouseDown[1];
+        input.isHovered = imageHovered && !toolbarHovered && !io.MouseDown[1] && !io.MouseDown[2] && !io.KeyAlt;
+        input.leftDown = io.MouseDown[0] && !io.MouseDown[1] && !io.MouseDown[2] && !io.KeyAlt;
+        input.leftClicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.MouseDown[1] && !io.MouseDown[2] && !io.KeyAlt;
         input.leftReleased = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
         input.shiftDown = io.KeyShift;
         input.ctrlDown = io.KeyCtrl;

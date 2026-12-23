@@ -61,6 +61,8 @@ void ToolManager::HandleGlobalShortcuts(bool viewportActive, SplatEditor& editor
             SetActiveTool(2);
         else if (ImGui::IsKeyPressed(ImGuiKey_4, false) || ImGui::IsKeyPressed(ImGuiKey_M, false))
             SetActiveTool(3);
+        else if (ImGui::IsKeyPressed(ImGuiKey_5, false) || ImGui::IsKeyPressed(ImGuiKey_F, false))
+            SetActiveTool(4);
     }
 }
 
