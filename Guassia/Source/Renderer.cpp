@@ -30,29 +30,46 @@ Renderer::~Renderer()
 
 bool Renderer::BeginFrame(Window& window)
 {
+	int fbW = 0, fbH = 0;
+	window.GetFramebufferSize(&fbW, &fbH);
+	if (fbW == 0 || fbH == 0)
+		return false;
+
 	if (window.WasResized())
 	{
 		window.ResetResizedFlag();
 		m_Swapchain.Recreate();
 		return false;
 	}
-	;
+
 	auto nvrhiDevice = m_Context.GetNVRHIDevice();
 	FrameData& current = m_Frames[m_CurrentFrame];
 
 	nvrhiDevice->waitEventQuery(current.frameFence);
 	nvrhiDevice->resetEventQuery(current.frameFence);
 
+	vk::Result acquireRes = vk::Result::eSuccess;
+	try
+	{
+		acquireRes = m_Context.GetDevice().acquireNextImageKHR(
+			m_Swapchain.GetHandle(), UINT64_MAX, current.imageAvailableSemaphore, nullptr, &m_ImageIndex);
+	}
+	catch (const vk::OutOfDateKHRError&)
+	{
+		m_Swapchain.Recreate();
+		return false;
+	}
 
-
-	vk::Result acquireRes = m_Context.GetDevice().acquireNextImageKHR(
-		m_Swapchain.GetHandle(), UINT64_MAX, current.imageAvailableSemaphore, nullptr, &m_ImageIndex);
+	if (acquireRes == vk::Result::eErrorOutOfDateKHR)
+	{
+		m_Swapchain.Recreate();
+		return false;
+	}
 	if (acquireRes != vk::Result::eSuccess && acquireRes != vk::Result::eSuboptimalKHR)
 		return false;
 
 	current.commandList->open();
 	return true;
-
 }
 
 void Renderer::EndFrame()
@@ -78,7 +95,16 @@ void Renderer::EndFrame()
 	presentInfo.pSwapchains = &scHandle;
 	presentInfo.pImageIndices = &m_ImageIndex;
 
-	(void)m_Context.GetGraphicsQueue().presentKHR(presentInfo);
+	try
+	{
+		vk::Result presRes = m_Context.GetGraphicsQueue().presentKHR(presentInfo);
+		if (presRes == vk::Result::eSuboptimalKHR)
+			m_Swapchain.Recreate();
+	}
+	catch (const vk::OutOfDateKHRError&)
+	{
+		m_Swapchain.Recreate();
+	}
 
 	nvrhiDevice->runGarbageCollection();
 

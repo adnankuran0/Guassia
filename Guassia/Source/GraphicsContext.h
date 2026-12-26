@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vulkan/vulkan.hpp>
 #include "nvrhi/vulkan.h"
 
@@ -20,6 +21,9 @@ public:
 	vk::PhysicalDevice GetPhysicalDevice() const { return m_PhysicalDevice; }
 	nvrhi::DeviceHandle GetNVRHIDevice() const { return m_NvrhiDevice; }
 	vk::Queue GetGraphicsQueue() const { return m_GraphicsQueue; }
+	const std::string& GetDeviceName() const { return m_DeviceName; }
+	uint64_t GetDeviceLocalVRAMBytes() const { return m_DeviceLocalVRAMBytes; }
+	std::string GetVulkanApiVersionString() const { return m_VulkanApiVersionStr; }
 
 private:
 	Window& m_Window;
@@ -33,6 +37,9 @@ private:
 	nvrhi::DeviceHandle m_NvrhiDevice;
 
 	uint32_t m_GraphicsQueueFamily = UINT32_MAX;
+	std::string m_DeviceName = "Unknown GPU";
+	uint64_t m_DeviceLocalVRAMBytes = 0;
+	std::string m_VulkanApiVersionStr = "1.3";
 
 };
 
