@@ -13,7 +13,7 @@ void UIManager::OnUpdate(float dt)
 
 void UIManager::Render(const StatusBarInfo& statusInfo)
 {
-    m_Layout.BeginDockspace(m_Panels, m_FileCallbacks, m_EditCallbacks);
+    m_Layout.BeginDockspace(m_Panels, m_FileCallbacks, m_EditCallbacks, m_PrefCallbacks);
 
     for (auto& panel : m_Panels)
     {
@@ -36,7 +36,7 @@ void UIManager::Render(const StatusBarInfo& statusInfo)
             ImGui::PopStyleVar();
     }
 
-    m_Layout.EndDockspace(statusInfo);
+    m_Layout.EndDockspace(statusInfo, m_PrefCallbacks, m_AboutInfo);
 }
 
-}
+} // namespace gs::ui

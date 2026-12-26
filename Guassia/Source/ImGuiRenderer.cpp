@@ -18,6 +18,8 @@ ImGuiRenderer::ImGuiRenderer(GraphicsContext& context, Window& window) : m_Conte
     ImGui::CreateContext();
 
     ImGuiIO& io = ImGui::GetIO();
+    static std::string s_ImGuiIniPath = (gs::utils::GetAppDataDir() / "imgui.ini").string();
+    io.IniFilename = s_ImGuiIniPath.c_str();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigDockingWithShift = false;

@@ -16,5 +16,7 @@ struct ThemeColors
 
 void LoadFonts();
 void ApplyModernDarkTheme();
+void ApplyModernLightTheme();
+void ApplyTheme(bool lightMode);
 
 }
