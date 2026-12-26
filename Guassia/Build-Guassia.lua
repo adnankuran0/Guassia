@@ -59,6 +59,9 @@ project "Guassia"
    filter "system:windows"
        systemversion "latest"
        defines { "WINDOWS" }
+       files { "Resources/Guassia.rc" }
+       links { "dbghelp.lib", "shell32.lib", "ole32.lib" }
+       linkoptions { "/MANIFEST:NO" }
 
    filter "configurations:Debug"
        defines { "DEBUG" }
@@ -72,6 +75,8 @@ project "Guassia"
        symbols "On"
 
    filter "configurations:Dist"
+       kind "WindowedApp"
+       entrypoint "mainCRTStartup"
        defines { "DIST" }
        runtime "Release"
        optimize "On"

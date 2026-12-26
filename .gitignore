@@ -1,6 +1,7 @@
 # Directories
 .vs/
 Binaries/
+Dist/
 
 # Files
 *.vcxproj
