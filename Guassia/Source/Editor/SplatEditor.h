@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <vector>
 #include "nvrhi/nvrhi.h"
@@ -39,6 +40,15 @@ public:
     void QueueClearSelection();
     void QueueDeleteSelected();
 
+    void QueueUndo();
+    void QueueRedo();
+    bool CanUndo() const;
+    bool CanRedo() const;
+    size_t GetUndoCount() const { return m_UndoStack.size(); }
+    size_t GetRedoCount() const { return m_RedoStack.size(); }
+    void BeginEditGroup();
+    void EndEditGroup();
+
     bool ExecutePendingEdits(
         nvrhi::ICommandList* cmd,
         const glm::mat4& modelView,
@@ -46,8 +56,20 @@ public:
         const glm::vec2& viewport);
 
 private:
+    enum class HistoryAction : uint8_t
+    {
+        Undo,
+        Redo,
+    };
+
+    static constexpr size_t MAX_HISTORY_BYTES = 256u * 1024u * 1024u;
+
     void RebuildEditBindingSet();
     void RebuildPickBindingSet();
+    nvrhi::BufferHandle AcquireSnapshotBuffer();
+    void ReleaseSnapshotBuffer(nvrhi::BufferHandle&& buf);
+    void PushUndoSnapshot(nvrhi::ICommandList* cmd);
+    void ClearHistory();
 
     struct EditPushConstant
     {
@@ -100,6 +122,14 @@ private:
     glm::vec2 m_PickViewport = glm::vec2(1.0f);
 
     std::vector<EditCommand> m_PendingEdits;
+    std::vector<HistoryAction> m_PendingHistoryActions;
+    std::deque<nvrhi::BufferHandle> m_UndoStack;
+    std::vector<nvrhi::BufferHandle> m_RedoStack;
+    std::vector<nvrhi::BufferHandle> m_FreeSnapshotBuffers;
+    uint64_t m_StateByteSize = 0;
+    size_t m_MaxHistory = 32;
+    bool m_InEditGroup = false;
+    bool m_GroupSnapshotTaken = false;
 };
 
 } // namespace gs::editor

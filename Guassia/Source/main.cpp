@@ -430,6 +430,12 @@ int main(int argc, char* argv[])
     uiManager.SetExitCallback([&]() {
         glfwSetWindowShouldClose(window.GetHandle(), GLFW_TRUE);
     });
+    uiManager.SetEditCallbacks({
+        [&]() { splatEditor.QueueUndo(); },
+        [&]() { splatEditor.QueueRedo(); },
+        [&]() { return splatEditor.CanUndo(); },
+        [&]() { return splatEditor.CanRedo(); },
+    });
     auto* viewportPanel = uiManager.RegisterPanel<gs::ui::ViewportPanel>();
     viewportPanel->SetEditorContext(&splatEditor, &toolManager);
     viewportPanel->SetPhysicsContext(&fpsController, &voxelGrid, toggleFPSMode);

@@ -23,6 +23,7 @@ public:
 
     void SetOpenCallback(std::function<void()> callback) { m_OnOpenRequested = std::move(callback); }
     void SetExitCallback(std::function<void()> callback) { m_OnExitRequested = std::move(callback); }
+    void SetEditCallbacks(EditMenuCallbacks callbacks) { m_EditCallbacks = std::move(callbacks); }
     void RequestResetLayout() { m_Layout.RequestResetLayout(); }
 
     void OnUpdate(float dt);
@@ -33,6 +34,7 @@ private:
     DockspaceLayout m_Layout;
     std::function<void()> m_OnOpenRequested;
     std::function<void()> m_OnExitRequested;
+    EditMenuCallbacks m_EditCallbacks;
 };
 
 }

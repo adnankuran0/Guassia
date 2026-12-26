@@ -157,6 +157,28 @@ void ViewportPanel::OnRender()
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
                     ImGui::SetTooltip("Delete selected splats [Del]");
                 ImGui::PopStyleColor(2);
+
+                ImGui::SameLine();
+                ImGui::TextDisabled("|");
+                ImGui::SameLine();
+
+                const bool canUndo = m_Editor->CanUndo();
+                ImGui::BeginDisabled(!canUndo);
+                if (ImGui::Button("Undo"))
+                    m_Editor->QueueUndo();
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("Undo [Ctrl+Z]");
+
+                ImGui::SameLine();
+
+                const bool canRedo = m_Editor->CanRedo();
+                ImGui::BeginDisabled(!canRedo);
+                if (ImGui::Button("Redo"))
+                    m_Editor->QueueRedo();
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("Redo [Ctrl+Y]");
             }
         }
         ImGui::End();

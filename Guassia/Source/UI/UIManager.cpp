@@ -13,7 +13,7 @@ void UIManager::OnUpdate(float dt)
 
 void UIManager::Render(const StatusBarInfo& statusInfo)
 {
-    m_Layout.BeginDockspace(m_Panels, m_OnOpenRequested, m_OnExitRequested);
+    m_Layout.BeginDockspace(m_Panels, m_OnOpenRequested, m_OnExitRequested, m_EditCallbacks);
 
     for (auto& panel : m_Panels)
     {

@@ -7,12 +7,36 @@ namespace gs::ui {
 void DockspaceLayout::BeginDockspace(
     const std::vector<std::unique_ptr<IPanel>>& panels,
     const std::function<void()>& onOpenRequested,
-    const std::function<void()>& onExitRequested)
+    const std::function<void()>& onExitRequested,
+    const EditMenuCallbacks& editCallbacks)
 {
-    if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false))
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false))
     {
         if (onOpenRequested)
             onOpenRequested();
+    }
+
+    if (!io.WantTextInput && io.KeyCtrl)
+    {
+        if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
+        {
+            if (io.KeyShift)
+            {
+                if (editCallbacks.canRedo && editCallbacks.canRedo() && editCallbacks.onRedo)
+                    editCallbacks.onRedo();
+            }
+            else
+            {
+                if (editCallbacks.canUndo && editCallbacks.canUndo() && editCallbacks.onUndo)
+                    editCallbacks.onUndo();
+            }
+        }
+        else if (ImGui::IsKeyPressed(ImGuiKey_Y, false))
+        {
+            if (editCallbacks.canRedo && editCallbacks.canRedo() && editCallbacks.onRedo)
+                editCallbacks.onRedo();
+        }
     }
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -37,7 +61,7 @@ void DockspaceLayout::BeginDockspace(
     ImGui::Begin("##GuassiaDockspaceHost", nullptr, hostFlags);
     ImGui::PopStyleVar(3);
 
-    RenderMenuBar(panels, onOpenRequested, onExitRequested);
+    RenderMenuBar(panels, onOpenRequested, onExitRequested, editCallbacks);
 
     ImGuiID dockspaceId = ImGui::GetID("GuassiaMainDockspace");
     ImVec2 dockspaceSize = ImGui::GetContentRegionAvail();
@@ -120,7 +144,8 @@ void DockspaceLayout::BuildDefaultLayout(
 void DockspaceLayout::RenderMenuBar(
     const std::vector<std::unique_ptr<IPanel>>& panels,
     const std::function<void()>& onOpenRequested,
-    const std::function<void()>& onExitRequested)
+    const std::function<void()>& onExitRequested,
+    const EditMenuCallbacks& editCallbacks)
 {
     if (!ImGui::BeginMenuBar())
         return;
@@ -137,6 +162,23 @@ void DockspaceLayout::RenderMenuBar(
         {
             if (onExitRequested)
                 onExitRequested();
+        }
+        ImGui::EndMenu();
+    }
+
+    if (ImGui::BeginMenu("Edit"))
+    {
+        const bool canUndo = editCallbacks.canUndo && editCallbacks.canUndo();
+        const bool canRedo = editCallbacks.canRedo && editCallbacks.canRedo();
+        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, canUndo))
+        {
+            if (editCallbacks.onUndo)
+                editCallbacks.onUndo();
+        }
+        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, canRedo))
+        {
+            if (editCallbacks.onRedo)
+                editCallbacks.onRedo();
         }
         ImGui::EndMenu();
     }

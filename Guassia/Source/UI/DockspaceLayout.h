@@ -19,13 +19,22 @@ struct StatusBarInfo
     std::string loadStage;
 };
 
+struct EditMenuCallbacks
+{
+    std::function<void()> onUndo;
+    std::function<void()> onRedo;
+    std::function<bool()> canUndo;
+    std::function<bool()> canRedo;
+};
+
 class DockspaceLayout
 {
 public:
     void BeginDockspace(
         const std::vector<std::unique_ptr<IPanel>>& panels,
         const std::function<void()>& onOpenRequested,
-        const std::function<void()>& onExitRequested);
+        const std::function<void()>& onExitRequested,
+        const EditMenuCallbacks& editCallbacks);
 
     void EndDockspace(const StatusBarInfo& statusInfo);
 
@@ -36,7 +45,8 @@ private:
     void RenderMenuBar(
         const std::vector<std::unique_ptr<IPanel>>& panels,
         const std::function<void()>& onOpenRequested,
-        const std::function<void()>& onExitRequested);
+        const std::function<void()>& onExitRequested,
+        const EditMenuCallbacks& editCallbacks);
     void RenderStatusBar(const StatusBarInfo& statusInfo);
 
 private:

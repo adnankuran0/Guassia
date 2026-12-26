@@ -123,14 +123,19 @@ void SplatEditor::SetPickSceneBuffers(nvrhi::IBuffer* splatDataBuffer, nvrhi::IB
 void SplatEditor::OnSceneLoaded(nvrhi::IBuffer* gaussianBuffer, uint32_t gaussianCount)
 {
     m_PendingEdits.clear();
+    ClearHistory();
+    m_FreeSnapshotBuffers.clear();
     m_DepthPickPending = false;
     m_DepthPickRecorded = false;
     m_DepthPickInFlight = false;
     m_GaussianBuffer = gaussianBuffer;
     m_GaussianCount = gaussianCount;
 
+    m_StateByteSize = static_cast<uint64_t>(std::max<uint32_t>(1u, gaussianCount)) * sizeof(uint32_t);
+    m_MaxHistory = std::clamp<size_t>(static_cast<size_t>(MAX_HISTORY_BYTES / m_StateByteSize), 8u, 64u);
+
     nvrhi::BufferDesc stateDesc;
-    stateDesc.byteSize = std::max<uint32_t>(1u, gaussianCount) * sizeof(uint32_t);
+    stateDesc.byteSize = m_StateByteSize;
     stateDesc.structStride = sizeof(uint32_t);
     stateDesc.canHaveUAVs = true;
     stateDesc.initialState = nvrhi::ResourceStates::ShaderResource;
@@ -249,6 +254,9 @@ bool SplatEditor::ConsumeDepthPickResult(glm::vec3& outLocalPos)
 void SplatEditor::Shutdown()
 {
     m_PendingEdits.clear();
+    ClearHistory();
+    m_FreeSnapshotBuffers.clear();
+    m_StateByteSize = 0;
     m_DepthPickPending = false;
     m_DepthPickRecorded = false;
     m_DepthPickInFlight = false;
@@ -310,19 +318,159 @@ void SplatEditor::QueueDeleteSelected()
     QueueEdit(cmd);
 }
 
+nvrhi::BufferHandle SplatEditor::AcquireSnapshotBuffer()
+{
+    if (!m_FreeSnapshotBuffers.empty())
+    {
+        nvrhi::BufferHandle buf = std::move(m_FreeSnapshotBuffers.back());
+        m_FreeSnapshotBuffers.pop_back();
+        return buf;
+    }
+
+    nvrhi::BufferDesc desc;
+    desc.byteSize = m_StateByteSize;
+    desc.structStride = sizeof(uint32_t);
+    desc.initialState = nvrhi::ResourceStates::CopySource;
+    desc.keepInitialState = true;
+    return m_Device->createBuffer(desc);
+}
+
+void SplatEditor::ReleaseSnapshotBuffer(nvrhi::BufferHandle&& buf)
+{
+    if (buf && m_FreeSnapshotBuffers.size() < m_MaxHistory + 4)
+        m_FreeSnapshotBuffers.push_back(std::move(buf));
+}
+
+void SplatEditor::PushUndoSnapshot(nvrhi::ICommandList* cmd)
+{
+    if (!m_Device || !m_StateBuffer || m_StateByteSize == 0)
+        return;
+
+    nvrhi::BufferHandle snap = AcquireSnapshotBuffer();
+    cmd->copyBuffer(snap, 0, m_StateBuffer, 0, m_StateByteSize);
+    m_UndoStack.push_back(std::move(snap));
+
+    while (m_UndoStack.size() > m_MaxHistory)
+    {
+        ReleaseSnapshotBuffer(std::move(m_UndoStack.front()));
+        m_UndoStack.pop_front();
+    }
+
+    while (!m_RedoStack.empty())
+    {
+        ReleaseSnapshotBuffer(std::move(m_RedoStack.back()));
+        m_RedoStack.pop_back();
+    }
+}
+
+void SplatEditor::ClearHistory()
+{
+    while (!m_UndoStack.empty())
+    {
+        ReleaseSnapshotBuffer(std::move(m_UndoStack.front()));
+        m_UndoStack.pop_front();
+    }
+    while (!m_RedoStack.empty())
+    {
+        ReleaseSnapshotBuffer(std::move(m_RedoStack.back()));
+        m_RedoStack.pop_back();
+    }
+    m_PendingHistoryActions.clear();
+    m_InEditGroup = false;
+    m_GroupSnapshotTaken = false;
+}
+
+void SplatEditor::QueueUndo()
+{
+    if (!HasScene())
+        return;
+    m_PendingHistoryActions.push_back(HistoryAction::Undo);
+}
+
+void SplatEditor::QueueRedo()
+{
+    if (!HasScene())
+        return;
+    m_PendingHistoryActions.push_back(HistoryAction::Redo);
+}
+
+bool SplatEditor::CanUndo() const
+{
+    return HasScene() && !m_UndoStack.empty();
+}
+
+bool SplatEditor::CanRedo() const
+{
+    return HasScene() && !m_RedoStack.empty();
+}
+
+void SplatEditor::BeginEditGroup()
+{
+    m_InEditGroup = true;
+    m_GroupSnapshotTaken = false;
+}
+
+void SplatEditor::EndEditGroup()
+{
+    m_InEditGroup = false;
+    m_GroupSnapshotTaken = false;
+}
+
 bool SplatEditor::ExecutePendingEdits(
     nvrhi::ICommandList* cmd,
     const glm::mat4& modelView,
     const glm::vec4& proj,
     const glm::vec2& viewport)
 {
-    if (m_PendingEdits.empty() || !HasScene() || !m_EditPipeline || !m_EditBindingSet)
+    if (!HasScene())
     {
         m_PendingEdits.clear();
+        m_PendingHistoryActions.clear();
         return false;
     }
 
+    bool stateChanged = false;
+
+    if (!m_PendingHistoryActions.empty())
+    {
+        for (HistoryAction action : m_PendingHistoryActions)
+        {
+            if (action == HistoryAction::Undo && !m_UndoStack.empty())
+            {
+                nvrhi::BufferHandle redoBuf = AcquireSnapshotBuffer();
+                cmd->copyBuffer(redoBuf, 0, m_StateBuffer, 0, m_StateByteSize);
+                m_RedoStack.push_back(std::move(redoBuf));
+
+                nvrhi::BufferHandle undoBuf = std::move(m_UndoStack.back());
+                m_UndoStack.pop_back();
+                cmd->copyBuffer(m_StateBuffer, 0, undoBuf, 0, m_StateByteSize);
+                ReleaseSnapshotBuffer(std::move(undoBuf));
+                stateChanged = true;
+            }
+            else if (action == HistoryAction::Redo && !m_RedoStack.empty())
+            {
+                nvrhi::BufferHandle undoBuf = AcquireSnapshotBuffer();
+                cmd->copyBuffer(undoBuf, 0, m_StateBuffer, 0, m_StateByteSize);
+                m_UndoStack.push_back(std::move(undoBuf));
+
+                nvrhi::BufferHandle redoBuf = std::move(m_RedoStack.back());
+                m_RedoStack.pop_back();
+                cmd->copyBuffer(m_StateBuffer, 0, redoBuf, 0, m_StateByteSize);
+                ReleaseSnapshotBuffer(std::move(redoBuf));
+                stateChanged = true;
+            }
+        }
+        m_PendingHistoryActions.clear();
+    }
+
+    if (m_PendingEdits.empty() || !m_EditPipeline || !m_EditBindingSet)
+    {
+        m_PendingEdits.clear();
+        return stateChanged;
+    }
+
     const uint32_t groups = (m_GaussianCount + 255u) / 256u;
+    bool snapshotTakenThisCall = false;
 
     for (const auto& edit : m_PendingEdits)
     {
@@ -332,8 +480,21 @@ bool SplatEditor::ExecutePendingEdits(
             lassoCount = static_cast<uint32_t>(std::min<size_t>(edit.lassoPoints.size(), MAX_LASSO_POINTS));
             if (lassoCount < 3u)
                 continue;
-            cmd->writeBuffer(m_LassoBuffer, edit.lassoPoints.data(), lassoCount * sizeof(glm::vec2));
         }
+
+        if (!snapshotTakenThisCall)
+        {
+            if (!m_InEditGroup || !m_GroupSnapshotTaken)
+            {
+                PushUndoSnapshot(cmd);
+                if (m_InEditGroup)
+                    m_GroupSnapshotTaken = true;
+            }
+            snapshotTakenThisCall = true;
+        }
+
+        if (edit.op == EditOp::LassoSelect)
+            cmd->writeBuffer(m_LassoBuffer, edit.lassoPoints.data(), lassoCount * sizeof(glm::vec2));
 
         EditPushConstant pc;
         pc.modelView = modelView;
@@ -353,10 +514,11 @@ bool SplatEditor::ExecutePendingEdits(
         cmd->setComputeState(state);
         cmd->setPushConstants(&pc, sizeof(EditPushConstant));
         cmd->dispatch(groups);
+        stateChanged = true;
     }
 
     m_PendingEdits.clear();
-    return true;
+    return stateChanged;
 }
 
 } // namespace gs::editor

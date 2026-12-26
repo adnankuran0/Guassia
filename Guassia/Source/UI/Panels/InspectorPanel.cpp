@@ -91,6 +91,16 @@ void InspectorPanel::OnRender()
         if (ImGui::Button("Delete Selected", ImVec2(halfW, 0.0f)))
             m_Editor->QueueDeleteSelected();
         ImGui::PopStyleColor(2);
+
+        ImGui::BeginDisabled(!m_Editor->CanUndo());
+        if (ImGui::Button("Undo", ImVec2(halfW, 0.0f)))
+            m_Editor->QueueUndo();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!m_Editor->CanRedo());
+        if (ImGui::Button("Redo", ImVec2(halfW, 0.0f)))
+            m_Editor->QueueRedo();
+        ImGui::EndDisabled();
         ImGui::Spacing();
     }
 

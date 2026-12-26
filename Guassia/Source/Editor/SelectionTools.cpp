@@ -121,6 +121,7 @@ void SelectBrushTool::OnInput(const ViewportInput& input, SplatEditor& editor)
         m_ActiveMode = input.GetSelectionMode();
         m_LastPaintPos = glm::vec2(-10000.0f);
 
+        editor.BeginEditGroup();
         if (m_ActiveMode == SelectionMode::Replace)
         {
             editor.QueueClearSelection();
@@ -131,6 +132,7 @@ void SelectBrushTool::OnInput(const ViewportInput& input, SplatEditor& editor)
     {
         if (!input.leftDown || input.leftReleased)
         {
+            editor.EndEditGroup();
             m_IsPainting = false;
             return;
         }
