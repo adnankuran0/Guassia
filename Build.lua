@@ -1,8 +1,8 @@
 -- premake5.lua
-workspace "Guassia"
+workspace "Gaussia"
    architecture "x64"
    configurations { "Debug", "Release", "Dist" }
-   startproject "Guassia"
+   startproject "Gaussia"
 
    -- Workspace-wide build options for MSVC
    filter "system:windows"
@@ -16,4 +16,4 @@ group "Dependencies"
     include "Vendor/Premake/Build-ImGui.lua"
 group ""
 
-include "Guassia/Build-Guassia.lua"
+include "Gaussia/Build-Gaussia.lua"

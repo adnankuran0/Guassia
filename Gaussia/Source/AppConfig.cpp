@@ -147,7 +147,7 @@ bool AppConfig::Save() const
     }
 
     ofs.imbue(std::locale::classic());
-    ofs << "# Guassia configuration\n";
+    ofs << "# Gaussia configuration\n";
     ofs << "window_width=" << windowWidth << "\n";
     ofs << "window_height=" << windowHeight << "\n";
     ofs << "window_maximized=" << (windowMaximized ? 1 : 0) << "\n";

@@ -94,7 +94,7 @@ bool ProjectFile::Save(const std::string& projectPath, const ProjectData& data, 
         ofs.imbue(std::locale::classic());
         ofs << std::setprecision(9);
 
-        ofs << "GUASSIA_PROJECT 1\n";
+        ofs << "GAUSSIA_PROJECT 1\n";
 
         std::string plyAbs = data.plyPath;
         std::string plyRel;
@@ -239,14 +239,14 @@ bool ProjectFile::Load(const std::string& projectPath, ProjectData& outData, std
         header.imbue(std::locale::classic());
         std::string magic;
         uint32_t ver = 0;
-        if (!(header >> magic >> ver) || magic != "GUASSIA_PROJECT")
+        if (!(header >> magic >> ver) || (magic != "GAUSSIA_PROJECT" && magic != "GUASSIA_PROJECT"))
         {
-            outError = "Invalid Guassia project file header.";
+            outError = "Invalid Gaussia project file header.";
             return false;
         }
         if (ver != 1)
         {
-            outError = "Unsupported Guassia project version: " + std::to_string(ver);
+            outError = "Unsupported Gaussia project version: " + std::to_string(ver);
             return false;
         }
         outData.version = ver;

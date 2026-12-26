@@ -66,7 +66,7 @@ std::filesystem::path gs::utils::GetAppDataDir()
     PWSTR appDataPath = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appDataPath)) && appDataPath)
     {
-        std::filesystem::path dir = std::filesystem::path(appDataPath) / L"Guassia";
+        std::filesystem::path dir = std::filesystem::path(appDataPath) / L"Gaussia";
         CoTaskMemFree(appDataPath);
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
@@ -143,7 +143,7 @@ std::string gs::utils::OpenProjectFileDialog(const std::string& initialDir)
 
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
-    ofn.lpstrFilter = L"Guassia Project (*.guassia)\0*.guassia\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFilter = L"Gaussia Project (*.gaussia)\0*.gaussia\0All Files (*.*)\0*.*\0";
     ofn.lpstrFile = filePath;
     ofn.nMaxFile = MAX_PATH;
     ofn.lpstrInitialDir = wInitDir.empty() ? nullptr : wInitDir.c_str();
@@ -166,11 +166,11 @@ std::string gs::utils::SaveProjectFileDialog(const std::string& defaultName, con
 
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
-    ofn.lpstrFilter = L"Guassia Project (*.guassia)\0*.guassia\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFilter = L"Gaussia Project (*.gaussia)\0*.gaussia\0All Files (*.*)\0*.*\0";
     ofn.lpstrFile = filePath;
     ofn.nMaxFile = MAX_PATH;
     ofn.lpstrInitialDir = wInitDir.empty() ? nullptr : wInitDir.c_str();
-    ofn.lpstrDefExt = L"guassia";
+    ofn.lpstrDefExt = L"gaussia";
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 
     if (GetSaveFileNameW(&ofn))

@@ -1,4 +1,4 @@
-project "Guassia"
+project "Gaussia"
    kind "ConsoleApp"
    language "C++"
    cppdialect "C++20"
@@ -59,7 +59,7 @@ project "Guassia"
    filter "system:windows"
        systemversion "latest"
        defines { "WINDOWS" }
-       files { "Resources/Guassia.rc" }
+       files { "Resources/Gaussia.rc" }
        links { "dbghelp.lib", "shell32.lib", "ole32.lib" }
        linkoptions { "/MANIFEST:NO" }
 

@@ -19,15 +19,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Premake failed." }
 
     Write-Host "==> Building $Configuration|x64..." -ForegroundColor Cyan
-    & $msbuild "$RepoRoot\Guassia.sln" "/p:Configuration=$Configuration" "/p:Platform=x64" /m /v:minimal
+    & $msbuild "$RepoRoot\Gaussia.sln" "/p:Configuration=$Configuration" "/p:Platform=x64" /m /v:minimal
     if ($LASTEXITCODE -ne 0) { throw "MSBuild failed." }
 
-    $binDir = Join-Path $RepoRoot "Binaries\windows-x86_64\$Configuration\Guassia"
-    $exePath = Join-Path $binDir "Guassia.exe"
+    $binDir = Join-Path $RepoRoot "Binaries\windows-x86_64\$Configuration\Gaussia"
+    $exePath = Join-Path $binDir "Gaussia.exe"
     $shadersDir = Join-Path $binDir "Shaders"
-    if (-not (Test-Path $exePath)) { throw "Guassia.exe not found at $exePath" }
+    if (-not (Test-Path $exePath)) { throw "Gaussia.exe not found at $exePath" }
 
-    $pkgName = "Guassia-v$Version-win64"
+    $pkgName = "Gaussia-v$Version-win64"
     $distRoot = Join-Path $RepoRoot "Dist"
     $stageDir = Join-Path $distRoot $pkgName
     $zipPath = Join-Path $distRoot "$pkgName.zip"

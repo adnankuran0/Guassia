@@ -141,12 +141,12 @@ void DockspaceLayout::BeginDockspace(
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    ImGui::Begin("##GuassiaDockspaceHost", nullptr, hostFlags);
+    ImGui::Begin("##GaussiaDockspaceHost", nullptr, hostFlags);
     ImGui::PopStyleVar(3);
 
     RenderMenuBar(panels, fileCallbacks, editCallbacks);
 
-    ImGuiID dockspaceId = ImGui::GetID("GuassiaMainDockspace");
+    ImGuiID dockspaceId = ImGui::GetID("GaussiaMainDockspace");
     ImVec2 dockspaceSize = ImGui::GetContentRegionAvail();
 
     ImGuiDockNodeFlags dockFlags = ImGuiDockNodeFlags_None;
@@ -166,7 +166,7 @@ void DockspaceLayout::EndDockspace(
     const AboutInfo& aboutInfo)
 {
     RenderModals(prefCallbacks, aboutInfo);
-    ImGui::End(); // ##GuassiaDockspaceHost
+    ImGui::End(); // ##GaussiaDockspaceHost
     RenderStatusBar(statusInfo);
 }
 
@@ -177,13 +177,13 @@ void DockspaceLayout::RenderModals(const PreferencesCallbacks& prefCallbacks, co
     // About Modal
     if (m_ShowAboutModal)
     {
-        ImGui::OpenPopup("About Guassia");
+        ImGui::OpenPopup("About Gaussia");
         m_ShowAboutModal = false;
     }
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("About Guassia", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ImGui::BeginPopupModal("About Gaussia", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
-        ImGui::TextColored(ThemeColors::Accent, "Guassia v%s", aboutInfo.version.c_str());
+        ImGui::TextColored(ThemeColors::Accent, "Gaussia v%s", aboutInfo.version.c_str());
         ImGui::Separator();
         ImGui::TextUnformatted("3D Gaussian Splatting Editor & Viewer");
         ImGui::TextDisabled("NVRHI / Vulkan + Dear ImGui Docking");
@@ -223,7 +223,7 @@ void DockspaceLayout::RenderModals(const PreferencesCallbacks& prefCallbacks, co
 
         section("File & Project");
         row("Ctrl+O", "Open PLY file");
-        row("Ctrl+Shift+O", "Open .guassia project");
+        row("Ctrl+Shift+O", "Open .gaussia project");
         row("Ctrl+S", "Save project");
         row("Ctrl+Shift+S", "Save project as...");
         row("Ctrl+E", "Export edited PLY");
@@ -360,12 +360,12 @@ void DockspaceLayout::RenderModals(const PreferencesCallbacks& prefCallbacks, co
     // Error Modal
     if (m_ShowErrorModal)
     {
-        ImGui::OpenPopup("Error##GuassiaErrorModal");
+        ImGui::OpenPopup("Error##GaussiaErrorModal");
         m_ShowErrorModal = false;
     }
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(440.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("Error##GuassiaErrorModal", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ImGui::BeginPopupModal("Error##GaussiaErrorModal", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.35f, 1.00f), "%s", m_ErrorTitle.empty() ? "Error" : m_ErrorTitle.c_str());
         ImGui::Separator();
@@ -380,12 +380,12 @@ void DockspaceLayout::RenderModals(const PreferencesCallbacks& prefCallbacks, co
     // Confirm Modal (e.g. VRAM budget warning)
     if (m_ShowConfirmModal)
     {
-        ImGui::OpenPopup("Confirm##GuassiaConfirmModal");
+        ImGui::OpenPopup("Confirm##GaussiaConfirmModal");
         m_ShowConfirmModal = false;
     }
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(460.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("Confirm##GuassiaConfirmModal", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ImGui::BeginPopupModal("Confirm##GaussiaConfirmModal", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::TextColored(ThemeColors::Warning, "%s", m_ConfirmTitle.empty() ? "Confirm" : m_ConfirmTitle.c_str());
         ImGui::Separator();
@@ -579,7 +579,7 @@ void DockspaceLayout::RenderMenuBar(
         if (ImGui::MenuItem("Keyboard Shortcuts", "F1"))
             m_ShowShortcutsModal = true;
         ImGui::Separator();
-        if (ImGui::MenuItem("About Guassia"))
+        if (ImGui::MenuItem("About Gaussia"))
             m_ShowAboutModal = true;
         ImGui::EndMenu();
     }
@@ -608,9 +608,9 @@ void DockspaceLayout::RenderStatusBar(const StatusBarInfo& statusInfo)
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 4.0f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_MenuBarBg));
 
-    if (ImGui::Begin("##GuassiaStatusBar", nullptr, flags))
+    if (ImGui::Begin("##GaussiaStatusBar", nullptr, flags))
     {
-        ImGui::TextColored(ThemeColors::Accent, "GUASSIA");
+        ImGui::TextColored(ThemeColors::Accent, "GAUSSIA");
         ImGui::SameLine(0.0f, 16.0f);
         ImGui::TextDisabled("|");
         ImGui::SameLine(0.0f, 16.0f);

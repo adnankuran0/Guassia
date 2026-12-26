@@ -52,8 +52,8 @@ void Logger::Init()
     std::error_code ec;
     std::filesystem::create_directories(logDir, ec);
 
-    g_LogPath = logDir / "guassia.log";
-    const std::filesystem::path prevPath = logDir / "guassia.prev.log";
+    g_LogPath = logDir / "gaussia.log";
+    const std::filesystem::path prevPath = logDir / "gaussia.prev.log";
     if (std::filesystem::exists(g_LogPath, ec) && !ec)
     {
         std::filesystem::remove(prevPath, ec);
@@ -64,7 +64,7 @@ void Logger::Init()
     g_LogFile.open(g_LogPath, std::ios::out | std::ios::trunc);
     if (g_LogFile.is_open())
     {
-        g_LogFile << "[" << CurrentTimestamp() << "] [INFO] Guassia logger initialized: " << g_LogPath.string() << "\n";
+        g_LogFile << "[" << CurrentTimestamp() << "] [INFO] Gaussia logger initialized: " << g_LogPath.string() << "\n";
         g_LogFile.flush();
     }
 }
@@ -74,7 +74,7 @@ void Logger::Shutdown()
     std::lock_guard<std::mutex> lock(g_LogMutex);
     if (g_LogFile.is_open())
     {
-        g_LogFile << "[" << CurrentTimestamp() << "] [INFO] Guassia logger shutdown.\n";
+        g_LogFile << "[" << CurrentTimestamp() << "] [INFO] Gaussia logger shutdown.\n";
         g_LogFile.flush();
         g_LogFile.close();
     }

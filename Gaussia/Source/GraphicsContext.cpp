@@ -79,7 +79,7 @@ GraphicsContext::GraphicsContext(Window& window) : m_Window(window)
     if (!glfwExts || glfwExtCount == 0)
         throw std::runtime_error("GLFW could not find required Vulkan surface extensions.");
 
-    vk::ApplicationInfo appInfo("Guassia", VK_MAKE_VERSION(1, 0, 0), "GuassiaEngine", VK_MAKE_VERSION(1, 0, 0), VK_API_VERSION_1_3);
+    vk::ApplicationInfo appInfo("Gaussia", VK_MAKE_VERSION(1, 0, 0), "GaussiaEngine", VK_MAKE_VERSION(1, 0, 0), VK_API_VERSION_1_3);
     vk::InstanceCreateInfo instanceInfo({}, &appInfo, 0, nullptr, glfwExtCount, glfwExts);
     try
     {

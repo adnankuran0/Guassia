@@ -27,7 +27,8 @@ std::string ToLowerExt(const std::string& path)
 
 bool Application::IsProjectPath(const std::string& path)
 {
-    return ToLowerExt(path) == ".guassia";
+    const std::string ext = ToLowerExt(path);
+    return ext == ".gaussia" || ext == ".guassia";
 }
 
 bool Application::IsPlyPath(const std::string& path)
@@ -43,7 +44,7 @@ Application::Application(std::string initialPath)
     m_Window = std::make_unique<Window>(
         static_cast<unsigned int>(m_Config.windowWidth),
         static_cast<unsigned int>(m_Config.windowHeight),
-        "Guassia");
+        "Gaussia");
     if (!m_Window->GetHandle())
         throw std::runtime_error("Failed to create application window.");
 
@@ -492,7 +493,7 @@ bool Application::SaveProject(bool forceSaveAs)
         if (!m_CurrentProjectPath.empty())
             defaultName = std::filesystem::path(m_CurrentProjectPath).filename().string();
         else if (!m_SceneInfo.fileName.empty())
-            defaultName = std::filesystem::path(m_SceneInfo.fileName).stem().string() + ".guassia";
+            defaultName = std::filesystem::path(m_SceneInfo.fileName).stem().string() + ".gaussia";
 
         targetPath = utils::SaveProjectFileDialog(defaultName, m_Config.lastDirectory);
         if (targetPath.empty())
@@ -552,7 +553,7 @@ void Application::UpdateWindowTitle()
     else if (!m_SceneInfo.fileName.empty())
         displayName = m_SceneInfo.fileName;
 
-    std::string desiredTitle = "Guassia";
+    std::string desiredTitle = "Gaussia";
     if (!displayName.empty())
         desiredTitle += " - " + displayName;
     if (dirty)
@@ -675,7 +676,7 @@ int Application::Run()
             {
                 m_ScreenshotDialogRequested = false;
                 std::string defaultName = m_SceneInfo.fileName.empty()
-                    ? "guassia_screenshot.png"
+                    ? "gaussia_screenshot.png"
                     : std::filesystem::path(m_SceneInfo.fileName).stem().string() + ".png";
                 std::string path = utils::SavePNGFileDialog(defaultName, m_Config.lastDirectory);
                 if (!path.empty())
@@ -897,7 +898,7 @@ int Application::Run()
     {
         GS_LOG_ERROR(std::string("Vulkan device lost: ") + e.what());
         utils::ShowFatalMessageBox(
-            "Guassia - GPU Error",
+            "Gaussia - GPU Error",
             "The graphics device was lost (driver crash or timeout).\nPlease check your GPU drivers and try again.\n\nLog: " + Logger::GetLogPath().string());
         return 1;
     }

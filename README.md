@@ -1,22 +1,22 @@
-# Guassia
+# Gaussia
 
-Guassia is a 3D Gaussian Splatting viewer and editor written in C++20 using Vulkan, NVRHI, GLFW, and Dear ImGui.
+Gaussia is a 3D Gaussian Splatting viewer and editor written in C++20 using Vulkan, NVRHI, GLFW, and Dear ImGui.
 
-![Guassia](Screenshot.png)
+![Gaussia](Screenshot.png)
 
 ## Features
 
 - GPU-accelerated 3DGS rendering with frustum culling and radix sort
 - Asynchronous `.ply` loading (SH0-SH3, with fallback support for common property types) and binary `.ply` export
-- `.guassia` project files saving source path, edit mask, transform, crop settings, camera pose, bookmarks, and measurements
+- `.gaussia` project files saving source path, edit mask, transform, crop settings, camera pose, bookmarks, and measurements
 - Splat selection (Box, Brush, Lasso), deletion, X-Ray toggle, and GPU Undo/Redo stack
 - Interactive 3D Transform gizmo (Move, Rotate, Scale) with static transform baking on export
 - Real-time GPU Crop Volume (Box / Sphere, Invert, Wireframe preview) and permanent crop delete
 - 3D measurement tools (distance, polyline/area, angle, scale calibration)
 - Camera bookmarks with smooth transitions and PNG screenshot capture
 - Voxel-based collision and FPS walkthrough mode
-- Drag-and-drop file loading, recent files menu, Dark/Light themes, and persistent settings in `%APPDATA%\Guassia\`
-- File logging (`guassia.log`), crash minidumps (`.dmp`), Vulkan 1.3 GPU validation, and pre-load VRAM warning
+- Drag-and-drop file loading, recent files menu, Dark/Light themes, and persistent settings in `%APPDATA%\Gaussia\`
+- File logging (`gaussia.log`), crash minidumps (`.dmp`), Vulkan 1.3 GPU validation, and pre-load VRAM warning
 
 ## Requirements
 
@@ -33,8 +33,8 @@ Additional requirements for building from source:
 1. Clone the repository with submodules:
 
    ```powershell
-   git clone --recursive https://github.com/adnankuran0/Guassia.git
-   cd Guassia
+   git clone --recursive https://github.com/adnankuran0/Gaussia.git
+   cd Gaussia
    ```
 
 2. Generate Visual Studio 2022 solution files:
@@ -43,7 +43,7 @@ Additional requirements for building from source:
    Scripts\Setup-Windows.bat
    ```
 
-3. Open `Guassia.sln` in Visual Studio 2022 and build the `Debug`, `Release`, or `Dist` (x64) configuration.
+3. Open `Gaussia.sln` in Visual Studio 2022 and build the `Debug`, `Release`, or `Dist` (x64) configuration.
 
 To build the `Dist` configuration and produce a portable `.zip` archive under `Dist\`:
 
@@ -51,14 +51,14 @@ To build the `Dist` configuration and produce a portable `.zip` archive under `D
 powershell -ExecutionPolicy Bypass -File Scripts\Package-Dist.ps1
 ```
 
-An Inno Setup 6 installer script is available at `Scripts\Guassia-Installer.iss`.
+An Inno Setup 6 installer script is available at `Scripts\Gaussia-Installer.iss`.
 
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+O` | Open PLY file |
-| `Ctrl+Shift+O` | Open `.guassia` project |
+| `Ctrl+Shift+O` | Open `.gaussia` project |
 | `Ctrl+S` | Save project |
 | `Ctrl+Shift+S` | Save project as |
 | `Ctrl+E` | Export edited PLY |

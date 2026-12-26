@@ -2,9 +2,9 @@
 
 #define IDI_APP_ICON 101
 
-IDI_APP_ICON ICON "Guassia.ico"
+IDI_APP_ICON ICON "Gaussia.ico"
 
-1 RT_MANIFEST "Guassia.manifest"
+1 RT_MANIFEST "Gaussia.manifest"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 1,0,0,0
@@ -19,12 +19,12 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "Guassia"
-            VALUE "FileDescription", "Guassia - 3D Gaussian Splatting Editor"
+            VALUE "CompanyName", "Gaussia"
+            VALUE "FileDescription", "Gaussia - 3D Gaussian Splatting Editor"
             VALUE "FileVersion", "1.0.0.0"
-            VALUE "InternalName", "Guassia"
-            VALUE "OriginalFilename", "Guassia.exe"
-            VALUE "ProductName", "Guassia"
+            VALUE "InternalName", "Gaussia"
+            VALUE "OriginalFilename", "Gaussia.exe"
+            VALUE "ProductName", "Gaussia"
             VALUE "ProductVersion", "1.0.0.0"
         END
     END

@@ -56,7 +56,7 @@ int main(int argc, char* argv[])
     {
         GS_LOG_ERROR(std::string("Fatal startup/runtime error: ") + e.what());
         gs::utils::ShowFatalMessageBox(
-            "Guassia - Fatal Error",
+            "Gaussia - Fatal Error",
             std::string(e.what()) + "\n\nLog file:\n" + gs::Logger::GetLogPath().string());
         exitCode = 1;
     }

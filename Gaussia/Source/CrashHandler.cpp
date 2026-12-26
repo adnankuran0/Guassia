@@ -14,7 +14,7 @@
 
 namespace {
 
-LONG WINAPI GuassiaUnhandledExceptionFilter(EXCEPTION_POINTERS* exceptionPointers)
+LONG WINAPI GaussiaUnhandledExceptionFilter(EXCEPTION_POINTERS* exceptionPointers)
 {
     const std::filesystem::path crashDir = gs::utils::GetAppDataDir() / "crashes";
     std::error_code ec;
@@ -25,7 +25,7 @@ LONG WINAPI GuassiaUnhandledExceptionFilter(EXCEPTION_POINTERS* exceptionPointer
     std::tm tmBuf{};
     localtime_s(&tmBuf, &tt);
     std::ostringstream nameStream;
-    nameStream << "Guassia_" << std::put_time(&tmBuf, "%Y%m%d_%H%M%S") << ".dmp";
+    nameStream << "Gaussia_" << std::put_time(&tmBuf, "%Y%m%d_%H%M%S") << ".dmp";
     const std::filesystem::path dumpPath = crashDir / nameStream.str();
 
     HANDLE hFile = CreateFileW(
@@ -59,14 +59,14 @@ LONG WINAPI GuassiaUnhandledExceptionFilter(EXCEPTION_POINTERS* exceptionPointer
     gs::Logger::Log(gs::LogLevel::Error, std::string("Unhandled exception caught! Dump: ") + (wroteDump ? dumpPath.string() : "failed"));
     gs::Logger::Flush();
 
-    std::string msg = "Guassia encountered an unexpected error and needs to close.\n\n";
+    std::string msg = "Gaussia encountered an unexpected error and needs to close.\n\n";
     if (wroteDump)
         msg += "Crash dump saved to:\n" + dumpPath.string() + "\n\n";
     const auto logPath = gs::Logger::GetLogPath();
     if (!logPath.empty())
         msg += "Log file:\n" + logPath.string();
 
-    gs::utils::ShowFatalMessageBox("Guassia - Crash Report", msg);
+    gs::utils::ShowFatalMessageBox("Gaussia - Crash Report", msg);
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -74,7 +74,7 @@ LONG WINAPI GuassiaUnhandledExceptionFilter(EXCEPTION_POINTERS* exceptionPointer
 
 void gs::InstallCrashHandler()
 {
-    SetUnhandledExceptionFilter(GuassiaUnhandledExceptionFilter);
+    SetUnhandledExceptionFilter(GaussiaUnhandledExceptionFilter);
 }
 #else
 void gs::InstallCrashHandler()
