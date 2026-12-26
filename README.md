@@ -2,6 +2,8 @@
 
 Guassia is a 3D Gaussian Splatting viewer and editor written in C++20 using Vulkan, NVRHI, GLFW, and Dear ImGui.
 
+![Guassia](Screenshot.png)
+
 ## Features
 
 - GPU-accelerated 3DGS rendering with frustum culling and radix sort
