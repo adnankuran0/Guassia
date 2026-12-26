@@ -34,6 +34,15 @@ Window::Window(unsigned int width, unsigned int height, const std::string& name)
             }
         });
 
+    glfwSetWindowCloseCallback(m_Handle, [](GLFWwindow* win)
+        {
+            auto* self = static_cast<Window*>(glfwGetWindowUserPointer(win));
+            if (self && self->m_CloseCallback)
+            {
+                self->m_CloseCallback();
+            }
+        });
+
 
 }
 
@@ -45,4 +54,10 @@ Window::~Window()
 void Window::GetFramebufferSize(int* width, int* height)
 {
     glfwGetFramebufferSize(m_Handle, width, height);
+}
+
+void Window::SetTitle(const std::string& title)
+{
+    if (m_Handle)
+        glfwSetWindowTitle(m_Handle, title.c_str());
 }

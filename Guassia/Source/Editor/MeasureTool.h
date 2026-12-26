@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <vector>
 #include "Editor/IEditorTool.h"
 
@@ -49,6 +50,19 @@ public:
     void SetMode(MeasureMode mode);
 
     const std::vector<Measurement>& GetMeasurements() const { return m_Measurements; }
+    const std::vector<PolylineMeasurement>& GetPolylines() const { return m_Polylines; }
+    const std::vector<AngleMeasurement>& GetAngles() const { return m_Angles; }
+    float GetUnitScale() const { return m_UnitScale; }
+    int GetUnitIndex() const { return m_UnitIndex; }
+    bool GetShowComponents() const { return m_ShowComponents; }
+    uint64_t GetRevision() const { return m_Revision; }
+    void LoadSerializedData(
+        std::vector<Measurement> distances,
+        std::vector<PolylineMeasurement> polylines,
+        std::vector<AngleMeasurement> angles,
+        float unitScale,
+        int unitIndex,
+        bool showComponents);
     void ClearMeasurements();
 
 private:
@@ -85,6 +99,7 @@ private:
     float m_UnitScale = 1.0f;
     int m_UnitIndex = 0; // 0: u, 1: m, 2: cm, 3: mm
     bool m_ShowComponents = true;
+    uint64_t m_Revision = 0;
 };
 
 } // namespace gs::editor

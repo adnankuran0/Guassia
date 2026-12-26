@@ -4,17 +4,61 @@
 
 namespace gs::ui {
 
+void DockspaceLayout::RequestUnsavedChangesModal(
+    std::string promptText,
+    std::function<void()> onSave,
+    std::function<void()> onDontSave,
+    std::function<void()> onCancel)
+{
+    m_UnsavedPromptText = std::move(promptText);
+    m_UnsavedOnSave = std::move(onSave);
+    m_UnsavedOnDontSave = std::move(onDontSave);
+    m_UnsavedOnCancel = std::move(onCancel);
+    m_ShowUnsavedModal = true;
+}
+
 void DockspaceLayout::BeginDockspace(
     const std::vector<std::unique_ptr<IPanel>>& panels,
-    const std::function<void()>& onOpenRequested,
-    const std::function<void()>& onExitRequested,
+    const FileMenuCallbacks& fileCallbacks,
     const EditMenuCallbacks& editCallbacks)
 {
     ImGuiIO& io = ImGui::GetIO();
-    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false))
+    const bool hasScene = fileCallbacks.hasScene && fileCallbacks.hasScene();
+    const bool isBusy = fileCallbacks.isBusy && fileCallbacks.isBusy();
+
+    if (!io.WantTextInput && io.KeyCtrl && !isBusy)
     {
-        if (onOpenRequested)
-            onOpenRequested();
+        if (ImGui::IsKeyPressed(ImGuiKey_O, false))
+        {
+            if (io.KeyShift)
+            {
+                if (fileCallbacks.onOpenProject)
+                    fileCallbacks.onOpenProject();
+            }
+            else
+            {
+                if (fileCallbacks.onOpenPLY)
+                    fileCallbacks.onOpenPLY();
+            }
+        }
+        else if (ImGui::IsKeyPressed(ImGuiKey_S, false) && hasScene)
+        {
+            if (io.KeyShift)
+            {
+                if (fileCallbacks.onSaveProjectAs)
+                    fileCallbacks.onSaveProjectAs();
+            }
+            else
+            {
+                if (fileCallbacks.onSaveProject)
+                    fileCallbacks.onSaveProject();
+            }
+        }
+        else if (ImGui::IsKeyPressed(ImGuiKey_E, false) && hasScene)
+        {
+            if (fileCallbacks.onExportPLY)
+                fileCallbacks.onExportPLY();
+        }
     }
 
     if (!io.WantTextInput && io.KeyCtrl)
@@ -61,7 +105,7 @@ void DockspaceLayout::BeginDockspace(
     ImGui::Begin("##GuassiaDockspaceHost", nullptr, hostFlags);
     ImGui::PopStyleVar(3);
 
-    RenderMenuBar(panels, onOpenRequested, onExitRequested, editCallbacks);
+    RenderMenuBar(panels, fileCallbacks, editCallbacks);
 
     ImGuiID dockspaceId = ImGui::GetID("GuassiaMainDockspace");
     ImVec2 dockspaceSize = ImGui::GetContentRegionAvail();
@@ -96,6 +140,59 @@ void DockspaceLayout::EndDockspace(const StatusBarInfo& statusInfo)
         ImGui::Spacing();
         if (ImGui::Button("Close", ImVec2(120.0f, 0.0f)))
             ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    if (m_ShowUnsavedModal)
+    {
+        ImGui::OpenPopup("Unsaved Changes");
+        m_ShowUnsavedModal = false;
+    }
+
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal("Unsaved Changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        if (m_UnsavedPromptText.empty())
+            ImGui::TextUnformatted("You have unsaved changes. Save before continuing?");
+        else
+            ImGui::TextUnformatted(m_UnsavedPromptText.c_str());
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+
+        if (ImGui::Button("Save", ImVec2(100.0f, 0.0f)))
+        {
+            auto cb = std::move(m_UnsavedOnSave);
+            m_UnsavedOnSave = nullptr;
+            m_UnsavedOnDontSave = nullptr;
+            m_UnsavedOnCancel = nullptr;
+            ImGui::CloseCurrentPopup();
+            if (cb)
+                cb();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Don't Save", ImVec2(100.0f, 0.0f)))
+        {
+            auto cb = std::move(m_UnsavedOnDontSave);
+            m_UnsavedOnSave = nullptr;
+            m_UnsavedOnDontSave = nullptr;
+            m_UnsavedOnCancel = nullptr;
+            ImGui::CloseCurrentPopup();
+            if (cb)
+                cb();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(100.0f, 0.0f)))
+        {
+            auto cb = std::move(m_UnsavedOnCancel);
+            m_UnsavedOnSave = nullptr;
+            m_UnsavedOnDontSave = nullptr;
+            m_UnsavedOnCancel = nullptr;
+            ImGui::CloseCurrentPopup();
+            if (cb)
+                cb();
+        }
         ImGui::EndPopup();
     }
 
@@ -143,8 +240,7 @@ void DockspaceLayout::BuildDefaultLayout(
 
 void DockspaceLayout::RenderMenuBar(
     const std::vector<std::unique_ptr<IPanel>>& panels,
-    const std::function<void()>& onOpenRequested,
-    const std::function<void()>& onExitRequested,
+    const FileMenuCallbacks& fileCallbacks,
     const EditMenuCallbacks& editCallbacks)
 {
     if (!ImGui::BeginMenuBar())
@@ -152,16 +248,41 @@ void DockspaceLayout::RenderMenuBar(
 
     if (ImGui::BeginMenu("File"))
     {
-        if (ImGui::MenuItem("Open PLY...", "Ctrl+O"))
+        const bool hasScene = fileCallbacks.hasScene && fileCallbacks.hasScene();
+        const bool isBusy = fileCallbacks.isBusy && fileCallbacks.isBusy();
+
+        if (ImGui::MenuItem("Open PLY...", "Ctrl+O", false, !isBusy))
         {
-            if (onOpenRequested)
-                onOpenRequested();
+            if (fileCallbacks.onOpenPLY)
+                fileCallbacks.onOpenPLY();
+        }
+        if (ImGui::MenuItem("Open Project...", "Ctrl+Shift+O", false, !isBusy))
+        {
+            if (fileCallbacks.onOpenProject)
+                fileCallbacks.onOpenProject();
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Save Project", "Ctrl+S", false, hasScene && !isBusy))
+        {
+            if (fileCallbacks.onSaveProject)
+                fileCallbacks.onSaveProject();
+        }
+        if (ImGui::MenuItem("Save Project As...", "Ctrl+Shift+S", false, hasScene && !isBusy))
+        {
+            if (fileCallbacks.onSaveProjectAs)
+                fileCallbacks.onSaveProjectAs();
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Export PLY...", "Ctrl+E", false, hasScene && !isBusy))
+        {
+            if (fileCallbacks.onExportPLY)
+                fileCallbacks.onExportPLY();
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Exit", "Alt+F4"))
         {
-            if (onExitRequested)
-                onExitRequested();
+            if (fileCallbacks.onExit)
+                fileCallbacks.onExit();
         }
         ImGui::EndMenu();
     }
@@ -245,6 +366,14 @@ void DockspaceLayout::RenderStatusBar(const StatusBarInfo& statusInfo)
         ImGui::SameLine(0.0f, 16.0f);
         ImGui::Text("FPS: %.1f (%.2f ms)", statusInfo.fps, statusInfo.frameTimeMs);
 
+        if (statusInfo.isDirty)
+        {
+            ImGui::SameLine(0.0f, 16.0f);
+            ImGui::TextColored(ThemeColors::TextMuted, "|");
+            ImGui::SameLine(0.0f, 16.0f);
+            ImGui::TextColored(ThemeColors::Warning, "Unsaved*");
+        }
+
         if (statusInfo.isLoading)
         {
             ImGui::SameLine(0.0f, 16.0f);
@@ -258,6 +387,14 @@ void DockspaceLayout::RenderStatusBar(const StatusBarInfo& statusInfo)
                 ImGui::SameLine(0.0f, 8.0f);
                 ImGui::TextColored(ThemeColors::TextMuted, "%s", statusInfo.loadStage.c_str());
             }
+        }
+        else if (!statusInfo.statusMessage.empty())
+        {
+            ImGui::SameLine(0.0f, 16.0f);
+            ImGui::TextColored(ThemeColors::TextMuted, "|");
+            ImGui::SameLine(0.0f, 16.0f);
+            const ImVec4 msgColor = statusInfo.statusIsError ? ImVec4(0.95f, 0.35f, 0.35f, 1.00f) : ThemeColors::Accent;
+            ImGui::TextColored(msgColor, "%s", statusInfo.statusMessage.c_str());
         }
     }
     ImGui::End();

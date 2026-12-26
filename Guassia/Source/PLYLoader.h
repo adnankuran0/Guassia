@@ -32,6 +32,13 @@ struct GaussianScene
 	int shDegree = 0;
 };
 
+struct ExportStats
+{
+	size_t totalCount = 0;
+	size_t exportedCount = 0;
+	size_t skippedDeleted = 0;
+};
+
 class PLYLoader
 {
 public:
@@ -39,6 +46,13 @@ public:
 
 	static GaussianScene LoadGaussianData(
 		const std::string& path,
+		const ProgressCallback& onProgress = nullptr,
+		const std::atomic<bool>* cancelToken = nullptr);
+
+	static ExportStats SaveGaussianData(
+		const std::string& path,
+		const GaussianScene& scene,
+		const std::vector<uint32_t>* states = nullptr,
 		const ProgressCallback& onProgress = nullptr,
 		const std::atomic<bool>* cancelToken = nullptr);
 };

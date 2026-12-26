@@ -21,10 +21,21 @@ public:
         return rawPtr;
     }
 
-    void SetOpenCallback(std::function<void()> callback) { m_OnOpenRequested = std::move(callback); }
-    void SetExitCallback(std::function<void()> callback) { m_OnExitRequested = std::move(callback); }
+    void SetFileCallbacks(FileMenuCallbacks callbacks) { m_FileCallbacks = std::move(callbacks); }
     void SetEditCallbacks(EditMenuCallbacks callbacks) { m_EditCallbacks = std::move(callbacks); }
     void RequestResetLayout() { m_Layout.RequestResetLayout(); }
+    void RequestUnsavedChangesModal(
+        std::string promptText,
+        std::function<void()> onSave,
+        std::function<void()> onDontSave,
+        std::function<void()> onCancel = nullptr)
+    {
+        m_Layout.RequestUnsavedChangesModal(
+            std::move(promptText),
+            std::move(onSave),
+            std::move(onDontSave),
+            std::move(onCancel));
+    }
 
     void OnUpdate(float dt);
     void Render(const StatusBarInfo& statusInfo);
@@ -32,8 +43,7 @@ public:
 private:
     std::vector<std::unique_ptr<IPanel>> m_Panels;
     DockspaceLayout m_Layout;
-    std::function<void()> m_OnOpenRequested;
-    std::function<void()> m_OnExitRequested;
+    FileMenuCallbacks m_FileCallbacks;
     EditMenuCallbacks m_EditCallbacks;
 };
 

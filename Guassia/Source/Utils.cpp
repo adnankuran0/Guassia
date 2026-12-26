@@ -1,4 +1,5 @@
 #include "Utils.h"
+#include <algorithm>
 #ifdef _WIN32
 #include <commdlg.h>
 #pragma comment(lib, "comdlg32.lib")
@@ -43,6 +44,80 @@ std::string gs::utils::OpenPLYFileDialog()
 
     if (GetOpenFileNameW(&ofn))
         return std::filesystem::path(filePath).string();
+#endif
+    return "";
+}
+
+std::string gs::utils::OpenProjectFileDialog()
+{
+#ifdef _WIN32
+    wchar_t filePath[MAX_PATH] = {};
+
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.lpstrFilter = L"Guassia Project (*.guassia)\0*.guassia\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = filePath;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+
+    if (GetOpenFileNameW(&ofn))
+        return std::filesystem::path(filePath).string();
+#endif
+    return "";
+}
+
+std::string gs::utils::SaveProjectFileDialog(const std::string& defaultName)
+{
+#ifdef _WIN32
+    wchar_t filePath[MAX_PATH] = {};
+    if (!defaultName.empty())
+    {
+        const std::wstring wide = std::filesystem::path(defaultName).wstring();
+        const size_t copyLen = std::min<size_t>(wide.size(), MAX_PATH - 1);
+        std::copy_n(wide.data(), copyLen, filePath);
+        filePath[copyLen] = L'\0';
+    }
+
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.lpstrFilter = L"Guassia Project (*.guassia)\0*.guassia\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = filePath;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = L"guassia";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+    if (GetSaveFileNameW(&ofn))
+        return std::filesystem::path(filePath).string();
+#else
+    (void)defaultName;
+#endif
+    return "";
+}
+
+std::string gs::utils::SavePLYFileDialog(const std::string& defaultName)
+{
+#ifdef _WIN32
+    wchar_t filePath[MAX_PATH] = {};
+    if (!defaultName.empty())
+    {
+        const std::wstring wide = std::filesystem::path(defaultName).wstring();
+        const size_t copyLen = std::min<size_t>(wide.size(), MAX_PATH - 1);
+        std::copy_n(wide.data(), copyLen, filePath);
+        filePath[copyLen] = L'\0';
+    }
+
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.lpstrFilter = L"PLY Files (*.ply)\0*.ply\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = filePath;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = L"ply";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+    if (GetSaveFileNameW(&ofn))
+        return std::filesystem::path(filePath).string();
+#else
+    (void)defaultName;
 #endif
     return "";
 }

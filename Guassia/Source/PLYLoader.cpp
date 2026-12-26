@@ -1,6 +1,8 @@
 #include "PLYLoader.h"
+#include "Editor/SplatState.h"
 #define TINYPLY_IMPLEMENTATION
 #include "tinyply.h"
+#include <filesystem>
 #include <fstream>
 #include <streambuf>
 #include <cmath>
@@ -321,4 +323,206 @@ GaussianScene PLYLoader::LoadGaussianData(
 
 	report(0.95f, "Uploading to GPU...");
 	return scene;
+}
+
+ExportStats PLYLoader::SaveGaussianData(
+	const std::string& path,
+	const GaussianScene& scene,
+	const std::vector<uint32_t>* states,
+	const ProgressCallback& onProgress,
+	const std::atomic<bool>* cancelToken)
+{
+	auto checkCancel = [&]()
+	{
+		if (cancelToken && cancelToken->load(std::memory_order_relaxed))
+			throw CancelledException();
+	};
+
+	auto report = [&](float progress, const std::string& stage)
+	{
+		checkCancel();
+		if (onProgress)
+			onProgress(std::clamp(progress, 0.0f, 1.0f), stage);
+	};
+
+	report(0.01f, "Preparing PLY export...");
+
+	ExportStats stats;
+	stats.totalCount = scene.gaussians.size();
+	for (size_t i = 0; i < stats.totalCount; ++i)
+	{
+		if (states && i < states->size() && ((*states)[i] & gs::editor::StateDeleted) != 0)
+			++stats.skippedDeleted;
+		else
+			++stats.exportedCount;
+	}
+
+	if (stats.exportedCount == 0)
+		throw std::runtime_error("Cannot export PLY: no remaining gaussians.");
+
+	int restPerChannel = 0;
+	if (scene.sh.size() >= scene.gaussians.size())
+	{
+		if (scene.shDegree == 3)
+			restPerChannel = 15;
+		else if (scene.shDegree == 2)
+			restPerChannel = 8;
+		else if (scene.shDegree == 1)
+			restPerChannel = 3;
+	}
+
+	const std::filesystem::path destPath(path);
+	const std::filesystem::path tmpPath(path + ".tmp");
+
+	auto cleanupTmp = [&]()
+	{
+		std::error_code ec;
+		std::filesystem::remove(tmpPath, ec);
+	};
+
+	try
+	{
+		std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
+		if (!ofs.is_open())
+			throw std::runtime_error("Failed to open output file: " + path);
+
+		ofs << "ply\n";
+		ofs << "format binary_little_endian 1.0\n";
+		ofs << "element vertex " << stats.exportedCount << "\n";
+		ofs << "property float x\n";
+		ofs << "property float y\n";
+		ofs << "property float z\n";
+		ofs << "property float f_dc_0\n";
+		ofs << "property float f_dc_1\n";
+		ofs << "property float f_dc_2\n";
+		for (int i = 0; i < restPerChannel * 3; ++i)
+			ofs << "property float f_rest_" << i << "\n";
+		ofs << "property float opacity\n";
+		ofs << "property float scale_0\n";
+		ofs << "property float scale_1\n";
+		ofs << "property float scale_2\n";
+		ofs << "property float rot_0\n";
+		ofs << "property float rot_1\n";
+		ofs << "property float rot_2\n";
+		ofs << "property float rot_3\n";
+		ofs << "end_header\n";
+
+		if (!ofs.good())
+			throw std::runtime_error("Failed to write PLY header: " + path);
+
+		constexpr float SH_C0 = 0.28209479177387814f;
+		constexpr size_t kChunkSize = 4096;
+		const size_t floatsPerVertex = static_cast<size_t>(3 + 3 + restPerChannel * 3 + 1 + 3 + 4);
+		std::vector<float> chunk(kChunkSize * floatsPerVertex);
+		size_t chunkCount = 0;
+		size_t writtenCount = 0;
+
+		auto flushChunk = [&]()
+		{
+			if (chunkCount == 0)
+				return;
+			ofs.write(reinterpret_cast<const char*>(chunk.data()), static_cast<std::streamsize>(chunkCount * floatsPerVertex * sizeof(float)));
+			if (!ofs.good())
+				throw std::runtime_error("Failed to write PLY vertex data: " + path);
+			chunkCount = 0;
+		};
+
+		report(0.05f, "Writing PLY data...");
+
+		for (size_t i = 0; i < stats.totalCount; ++i)
+		{
+			if (states && i < states->size() && ((*states)[i] & gs::editor::StateDeleted) != 0)
+				continue;
+
+			const Gaussian& g = scene.gaussians[i];
+			float* dst = chunk.data() + chunkCount * floatsPerVertex;
+
+			dst[0] = g.pos[0];
+			dst[1] = g.pos[1];
+			dst[2] = g.pos[2];
+
+			const glm::vec2 scaleXY = glm::unpackHalf2x16(g.scaleXY);
+			const glm::vec2 scaleZOpac = glm::unpackHalf2x16(g.scaleZ_opacity);
+			const glm::vec2 rotXY = glm::unpackHalf2x16(g.rotXY);
+			const glm::vec2 rotZColorR = glm::unpackHalf2x16(g.rotZ_colorR);
+			const glm::vec2 colorGB = glm::unpackHalf2x16(g.colorGB);
+
+			const float sx = scaleXY.x;
+			const float sy = scaleXY.y;
+			const float sz = scaleZOpac.x;
+			const float opac = scaleZOpac.y;
+			const float qx = rotXY.x;
+			const float qy = rotXY.y;
+			const float qz = rotZColorR.x;
+			const float cr = rotZColorR.y;
+			const float cg = colorGB.x;
+			const float cb = colorGB.y;
+
+			size_t offset = 3;
+			dst[offset++] = (cr - 0.5f) / SH_C0;
+			dst[offset++] = (cg - 0.5f) / SH_C0;
+			dst[offset++] = (cb - 0.5f) / SH_C0;
+
+			if (restPerChannel > 0)
+			{
+				const SHData& sh = scene.sh[i];
+				float tmp[46] = {};
+				for (int k = 0; k < 23; ++k)
+				{
+					const glm::vec2 v = glm::unpackHalf2x16(sh.c[k]);
+					tmp[k * 2 + 0] = v.x;
+					tmp[k * 2 + 1] = v.y;
+				}
+				for (int ch = 0; ch < 3; ++ch)
+				{
+					for (int j = 0; j < restPerChannel; ++j)
+						dst[offset++] = tmp[j * 3 + ch];
+				}
+			}
+
+			const float p = std::clamp(opac, 1e-6f, 1.0f - 1e-6f);
+			dst[offset++] = std::log(p / (1.0f - p));
+
+			dst[offset++] = std::log(std::max(sx, 1e-8f));
+			dst[offset++] = std::log(std::max(sy, 1e-8f));
+			dst[offset++] = std::log(std::max(sz, 1e-8f));
+
+			const float qw = std::sqrt(std::max(0.0f, 1.0f - qx * qx - qy * qy - qz * qz));
+			dst[offset++] = qw;
+			dst[offset++] = qx;
+			dst[offset++] = qy;
+			dst[offset++] = qz;
+
+			++chunkCount;
+			++writtenCount;
+
+			if (chunkCount == kChunkSize)
+			{
+				flushChunk();
+				const float frac = static_cast<float>(writtenCount) / static_cast<float>(stats.exportedCount);
+				report(0.05f + 0.90f * frac, "Writing PLY data...");
+			}
+		}
+
+		flushChunk();
+		ofs.flush();
+		if (!ofs.good())
+			throw std::runtime_error("Failed to flush PLY output file: " + path);
+		ofs.close();
+
+		std::error_code ec;
+		std::filesystem::remove(destPath, ec);
+		ec.clear();
+		std::filesystem::rename(tmpPath, destPath, ec);
+		if (ec)
+			throw std::runtime_error("Failed to finalize PLY output file: " + ec.message());
+	}
+	catch (...)
+	{
+		cleanupTmp();
+		throw;
+	}
+
+	report(1.0f, "Export complete");
+	return stats;
 }

@@ -7,8 +7,10 @@
 #include <memory>
 #include <algorithm>
 #include <cstring>
+#include <cctype>
 #include <atomic>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 #include "Utils.h"
@@ -25,6 +27,7 @@
 #include "Camera.h"
 #include "CameraController.h"
 #include "PLYLoader.h"
+#include "ProjectFile.h"
 #include "GPUSorter.h"
 #include "Editor/SplatEditor.h"
 #include "Editor/ToolManager.h"
@@ -80,6 +83,23 @@ int main(int argc, char* argv[])
     AsyncLoadState loadState;
     std::thread loadThread;
 
+    struct AsyncExportState
+    {
+        std::atomic<float> progress{ 0.0f };
+        std::atomic<bool> isExporting{ false };
+        std::atomic<bool> finished{ false };
+        std::atomic<bool> hasError{ false };
+        std::atomic<bool> cancelRequested{ false };
+        std::mutex mutex;
+        std::string stage = "Exporting...";
+        std::string errorMessage;
+        std::string outputPath;
+        gs::ExportStats stats{};
+    };
+
+    AsyncExportState exportState;
+    std::thread exportThread;
+
     auto device = context.GetDevice();
     auto nvrhiDevice = context.GetNVRHIDevice();
 
@@ -112,7 +132,7 @@ int main(int argc, char* argv[])
     toolManager.RegisterTool<gs::editor::SelectBoxTool>();
     toolManager.RegisterTool<gs::editor::SelectBrushTool>();
     toolManager.RegisterTool<gs::editor::SelectLassoTool>();
-    toolManager.RegisterTool<gs::editor::MeasureTool>();
+    auto* measureTool = toolManager.RegisterTool<gs::editor::MeasureTool>();
     toolManager.RegisterTool<gs::editor::FocusTool>(cameraController);
 
     PushConstant pc;
@@ -399,13 +419,203 @@ int main(int argc, char* argv[])
         });
     };
 
-    if (!initialPlyPath.empty())
-        startAsyncLoad(initialPlyPath);
-
     bool openFileDialogRequested = false;
+    bool openProjectDialogRequested = false;
+    bool exportPlyDialogRequested = false;
+    bool saveProjectRequested = false;
+    bool saveProjectAsRequested = false;
+    bool forceClose = false;
     bool sceneLoaded = false;
     gs::GaussianScene scene;
     glm::mat4 currentModel = glm::mat4(1.0f);
+
+    std::string currentProjectPath;
+    std::optional<gs::ProjectData> pendingProjectData;
+    uint64_t savedMeasureRevision = measureTool->GetRevision();
+
+    std::string statusMessage;
+    bool statusIsError = false;
+    float statusMessageTimer = 0.0f;
+    std::string lastWindowTitle;
+
+    auto setStatus = [&](const std::string& msg, bool isError = false, float duration = 5.0f)
+    {
+        statusMessage = msg;
+        statusIsError = isError;
+        statusMessageTimer = duration;
+    };
+
+    auto isProjectPath = [](const std::string& path) -> bool
+    {
+        std::string ext = std::filesystem::path(path).extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return ext == ".guassia";
+    };
+
+    auto hasUnsavedChanges = [&]() -> bool
+    {
+        return sceneLoaded && (splatEditor.IsDirty() || measureTool->GetRevision() != savedMeasureRevision);
+    };
+
+    auto isBusy = [&]() -> bool
+    {
+        return loadState.isLoading.load(std::memory_order_acquire) || exportState.isExporting.load(std::memory_order_acquire);
+    };
+
+    auto startAsyncExport = [&](const std::string& path)
+    {
+        if (path.empty() || !sceneLoaded || isBusy())
+            return;
+
+        std::vector<uint32_t> states;
+        if (!splatEditor.ReadbackState(states))
+        {
+            setStatus("Failed to read splat edit state from GPU.", true);
+            return;
+        }
+
+        if (exportThread.joinable())
+            exportThread.join();
+
+        exportState.cancelRequested.store(false, std::memory_order_relaxed);
+        exportState.finished.store(false, std::memory_order_relaxed);
+        exportState.hasError.store(false, std::memory_order_relaxed);
+        exportState.progress.store(0.0f, std::memory_order_relaxed);
+        exportState.isExporting.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(exportState.mutex);
+            exportState.stage = "Preparing export...";
+            exportState.errorMessage.clear();
+            exportState.outputPath = path;
+            exportState.stats = {};
+        }
+
+        exportThread = std::thread([&, path, states = std::move(states)]()
+        {
+            try
+            {
+                auto stats = gs::PLYLoader::SaveGaussianData(
+                    path,
+                    scene,
+                    &states,
+                    [&](float progress, const std::string& stage)
+                    {
+                        exportState.progress.store(progress, std::memory_order_relaxed);
+                        std::lock_guard<std::mutex> lock(exportState.mutex);
+                        exportState.stage = stage;
+                    },
+                    &exportState.cancelRequested);
+
+                if (!exportState.cancelRequested.load(std::memory_order_relaxed))
+                {
+                    std::lock_guard<std::mutex> lock(exportState.mutex);
+                    exportState.stats = stats;
+                }
+            }
+            catch (const std::exception& e)
+            {
+                if (!exportState.cancelRequested.load(std::memory_order_relaxed))
+                {
+                    std::lock_guard<std::mutex> lock(exportState.mutex);
+                    exportState.errorMessage = e.what();
+                    exportState.hasError.store(true, std::memory_order_release);
+                }
+            }
+            exportState.finished.store(true, std::memory_order_release);
+        });
+    };
+
+    auto saveProject = [&](bool forceSaveAs) -> bool
+    {
+        if (!sceneLoaded || isBusy())
+            return false;
+
+        std::string targetPath = currentProjectPath;
+        if (forceSaveAs || targetPath.empty())
+        {
+            std::string defaultName;
+            if (!currentProjectPath.empty())
+                defaultName = std::filesystem::path(currentProjectPath).filename().string();
+            else if (!sceneInfo.fileName.empty())
+                defaultName = std::filesystem::path(sceneInfo.fileName).stem().string() + ".guassia";
+
+            targetPath = gs::utils::SaveProjectFileDialog(defaultName);
+            if (targetPath.empty())
+                return false;
+        }
+
+        std::vector<uint32_t> states;
+        if (!splatEditor.ReadbackState(states))
+        {
+            setStatus("Failed to read splat edit state for save.", true);
+            return false;
+        }
+
+        gs::ProjectData data;
+        data.plyPath = sceneInfo.filePath;
+        data.sourceGaussianCount = scene.gaussians.size();
+        data.cameraPos = camera.GetPosition();
+        data.cameraYaw = camera.GetYaw();
+        data.cameraPitch = camera.GetPitch();
+        data.renderSettings = renderSettings;
+        data.voxelSettings = voxelSettings;
+        data.xray = splatEditor.IsXRay();
+        data.measureUnitScale = measureTool->GetUnitScale();
+        data.measureUnitIndex = measureTool->GetUnitIndex();
+        data.measureShowComponents = measureTool->GetShowComponents();
+        data.distances = measureTool->GetMeasurements();
+        data.polylines = measureTool->GetPolylines();
+        data.angles = measureTool->GetAngles();
+        data.deletedRanges = gs::ProjectFile::EncodeStateRanges(states, gs::editor::StateDeleted);
+        data.hiddenRanges = gs::ProjectFile::EncodeStateRanges(states, gs::editor::StateHidden);
+
+        std::string err;
+        if (!gs::ProjectFile::Save(targetPath, data, err))
+        {
+            setStatus("Save failed: " + err, true);
+            return false;
+        }
+
+        currentProjectPath = targetPath;
+        splatEditor.MarkSaved();
+        savedMeasureRevision = measureTool->GetRevision();
+        setStatus("Saved project: " + std::filesystem::path(targetPath).filename().string(), false);
+        return true;
+    };
+
+    auto openProject = [&](const std::string& projectPath)
+    {
+        if (projectPath.empty() || isBusy())
+            return;
+
+        gs::ProjectData loaded;
+        std::string err;
+        if (!gs::ProjectFile::Load(projectPath, loaded, err))
+        {
+            setStatus("Open project failed: " + err, true);
+            return;
+        }
+
+        std::error_code ec;
+        if (!std::filesystem::exists(std::filesystem::path(loaded.plyPath), ec) || ec)
+        {
+            setStatus("Source PLY not found: " + loaded.plyPath, true);
+            return;
+        }
+
+        currentProjectPath = projectPath;
+        voxelSettings = loaded.voxelSettings;
+        pendingProjectData = std::move(loaded);
+        startAsyncLoad(pendingProjectData->plyPath);
+    };
+
+    if (!initialPlyPath.empty())
+    {
+        if (isProjectPath(initialPlyPath))
+            openProject(initialPlyPath);
+        else
+            startAsyncLoad(initialPlyPath);
+    }
 
     auto toggleFPSMode = [&]()
     {
@@ -424,11 +634,68 @@ int main(int argc, char* argv[])
     };
 
     gs::ui::UIManager uiManager;
-    uiManager.SetOpenCallback([&]() {
-        openFileDialogRequested = true;
+    auto requestWithUnsavedGuard = [&](const std::string& prompt, std::function<void()> action)
+    {
+        if (!hasUnsavedChanges())
+        {
+            action();
+            return;
+        }
+
+        uiManager.RequestUnsavedChangesModal(
+            prompt,
+            [&, action]()
+            {
+                if (saveProject(false))
+                    action();
+            },
+            [action]()
+            {
+                action();
+            });
+    };
+
+    auto requestExit = [&]()
+    {
+        requestWithUnsavedGuard(
+            "You have unsaved changes. Save project before exiting?",
+            [&]()
+            {
+                forceClose = true;
+                glfwSetWindowShouldClose(window.GetHandle(), GLFW_TRUE);
+            });
+    };
+
+    window.SetCloseCallback([&]()
+    {
+        if (forceClose)
+            return;
+        if (hasUnsavedChanges())
+        {
+            glfwSetWindowShouldClose(window.GetHandle(), GLFW_FALSE);
+            requestExit();
+        }
     });
-    uiManager.SetExitCallback([&]() {
-        glfwSetWindowShouldClose(window.GetHandle(), GLFW_TRUE);
+
+    uiManager.SetFileCallbacks({
+        [&]()
+        {
+            requestWithUnsavedGuard(
+                "You have unsaved changes. Save project before opening another PLY?",
+                [&]() { openFileDialogRequested = true; });
+        },
+        [&]()
+        {
+            requestWithUnsavedGuard(
+                "You have unsaved changes. Save project before opening another project?",
+                [&]() { openProjectDialogRequested = true; });
+        },
+        [&]() { saveProjectRequested = true; },
+        [&]() { saveProjectAsRequested = true; },
+        [&]() { exportPlyDialogRequested = true; },
+        [&]() { requestExit(); },
+        [&]() { return sceneLoaded; },
+        [&]() { return isBusy(); },
     });
     uiManager.SetEditCallbacks({
         [&]() { splatEditor.QueueUndo(); },
@@ -464,7 +731,69 @@ int main(int argc, char* argv[])
             openFileDialogRequested = false;
             std::string selectedPath = gs::utils::OpenPLYFileDialog();
             if (!selectedPath.empty())
+            {
+                pendingProjectData.reset();
                 startAsyncLoad(selectedPath);
+            }
+        }
+
+        if (openProjectDialogRequested)
+        {
+            openProjectDialogRequested = false;
+            std::string selectedPath = gs::utils::OpenProjectFileDialog();
+            if (!selectedPath.empty())
+                openProject(selectedPath);
+        }
+
+        if (saveProjectRequested)
+        {
+            saveProjectRequested = false;
+            saveProject(false);
+        }
+
+        if (saveProjectAsRequested)
+        {
+            saveProjectAsRequested = false;
+            saveProject(true);
+        }
+
+        if (exportPlyDialogRequested)
+        {
+            exportPlyDialogRequested = false;
+            std::string defaultName = sceneInfo.fileName.empty()
+                ? "export.ply"
+                : std::filesystem::path(sceneInfo.fileName).stem().string() + "_edited.ply";
+            std::string selectedPath = gs::utils::SavePLYFileDialog(defaultName);
+            if (!selectedPath.empty())
+                startAsyncExport(selectedPath);
+        }
+
+        if (exportState.finished.load(std::memory_order_acquire))
+        {
+            if (exportThread.joinable())
+                exportThread.join();
+            exportState.finished.store(false, std::memory_order_relaxed);
+            exportState.isExporting.store(false, std::memory_order_release);
+
+            if (exportState.hasError.load(std::memory_order_acquire))
+            {
+                std::lock_guard<std::mutex> lock(exportState.mutex);
+                setStatus("Export failed: " + exportState.errorMessage, true);
+            }
+            else
+            {
+                gs::ExportStats stats{};
+                std::string outName;
+                {
+                    std::lock_guard<std::mutex> lock(exportState.mutex);
+                    stats = exportState.stats;
+                    outName = std::filesystem::path(exportState.outputPath).filename().string();
+                }
+                setStatus(
+                    "Exported " + std::to_string(stats.exportedCount) + " splats to " + outName +
+                    " (skipped " + std::to_string(stats.skippedDeleted) + " deleted)",
+                    false);
+            }
         }
 
         if (loadState.readyToUpload.load(std::memory_order_acquire))
@@ -548,6 +877,57 @@ int main(int argc, char* argv[])
                 hasPreprocessed = false;
                 sceneLoaded = true;
                 fpsController.OnSceneLoaded(currentModel);
+
+                if (pendingProjectData.has_value())
+                {
+                    const auto& proj = *pendingProjectData;
+                    camera.SetPosition(proj.cameraPos);
+                    camera.SetYawPitch(proj.cameraYaw, proj.cameraPitch);
+                    cameraController.ClearOrbitTarget();
+
+                    renderSettings.rotationSpeed = proj.renderSettings.rotationSpeed;
+                    renderSettings.modelScale = proj.renderSettings.modelScale;
+                    renderSettings.gaussianScale = proj.renderSettings.gaussianScale;
+                    renderSettings.shDegree = std::clamp(proj.renderSettings.shDegree, 0, scene.shDegree);
+                    renderSettings.maxShDegree = scene.shDegree;
+
+                    splatEditor.SetXRay(proj.xray);
+                    measureTool->LoadSerializedData(
+                        proj.distances,
+                        proj.polylines,
+                        proj.angles,
+                        proj.measureUnitScale,
+                        proj.measureUnitIndex,
+                        proj.measureShowComponents);
+                    savedMeasureRevision = measureTool->GetRevision();
+
+                    if (proj.sourceGaussianCount == gaussians.size())
+                    {
+                        std::vector<uint32_t> states(gaussians.size(), 0u);
+                        gs::ProjectFile::DecodeStateRanges(static_cast<uint32_t>(gaussians.size()), proj.deletedRanges, gs::editor::StateDeleted, states);
+                        gs::ProjectFile::DecodeStateRanges(static_cast<uint32_t>(gaussians.size()), proj.hiddenRanges, gs::editor::StateHidden, states);
+                        splatEditor.UploadState(states);
+                        setStatus("Loaded project: " + std::filesystem::path(currentProjectPath).filename().string(), false);
+                    }
+                    else
+                    {
+                        setStatus("Project loaded, but PLY count changed; edit mask skipped.", true, 8.0f);
+                    }
+
+                    pendingProjectData.reset();
+                }
+                else
+                {
+                    currentProjectPath.clear();
+                    measureTool->ClearMeasurements();
+                    savedMeasureRevision = measureTool->GetRevision();
+                }
+            }
+            else if (pendingProjectData.has_value())
+            {
+                std::lock_guard<std::mutex> lock(loadState.mutex);
+                setStatus("Project load failed: " + loadState.errorMessage, true);
+                pendingProjectData.reset();
             }
 
             loadState.progress.store(1.0f, std::memory_order_relaxed);
@@ -696,15 +1076,55 @@ int main(int argc, char* argv[])
 
         statsPanel->PushFrameSample(deltaTime, scene.gaussians.size(), vpWidth, vpHeight);
 
+        if (statusMessageTimer > 0.0f)
+        {
+            statusMessageTimer = std::max(0.0f, statusMessageTimer - deltaTime);
+            if (statusMessageTimer == 0.0f)
+            {
+                statusMessage.clear();
+                statusIsError = false;
+            }
+        }
+
+        const bool isExporting = exportState.isExporting.load(std::memory_order_acquire);
+        const float exportProgress = exportState.progress.load(std::memory_order_relaxed);
+        std::string exportStage;
+        if (isExporting)
+        {
+            std::lock_guard<std::mutex> lock(exportState.mutex);
+            exportStage = exportState.stage;
+        }
+
+        const bool dirty = hasUnsavedChanges();
+        std::string displayName;
+        if (!currentProjectPath.empty())
+            displayName = std::filesystem::path(currentProjectPath).filename().string();
+        else if (!sceneInfo.fileName.empty())
+            displayName = sceneInfo.fileName;
+
+        std::string desiredTitle = "Guassia";
+        if (!displayName.empty())
+            desiredTitle += " - " + displayName;
+        if (dirty)
+            desiredTitle += "*";
+        if (desiredTitle != lastWindowTitle)
+        {
+            window.SetTitle(desiredTitle);
+            lastWindowTitle = desiredTitle;
+        }
+
         gs::ui::StatusBarInfo statusInfo;
         statusInfo.fps = 1.0f / deltaTime;
         statusInfo.frameTimeMs = deltaTime * 1000.0f;
         statusInfo.gaussianCount = scene.gaussians.size();
         statusInfo.viewportWidth = vpWidth;
         statusInfo.viewportHeight = vpHeight;
-        statusInfo.isLoading = isLoading;
-        statusInfo.loadProgress = loadProgress;
-        statusInfo.loadStage = loadStage;
+        statusInfo.isLoading = isLoading || isExporting;
+        statusInfo.loadProgress = isExporting ? exportProgress : loadProgress;
+        statusInfo.loadStage = isExporting ? exportStage : loadStage;
+        statusInfo.statusMessage = statusMessage;
+        statusInfo.statusIsError = statusIsError;
+        statusInfo.isDirty = dirty;
 
         uiManager.Render(statusInfo);
 
@@ -718,6 +1138,10 @@ int main(int argc, char* argv[])
     loadState.cancelRequested.store(true, std::memory_order_relaxed);
     if (loadThread.joinable())
         loadThread.join();
+
+    exportState.cancelRequested.store(true, std::memory_order_relaxed);
+    if (exportThread.joinable())
+        exportThread.join();
 
     device.waitIdle();
     imguiRenderer.ClearTextureCache();

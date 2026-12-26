@@ -125,6 +125,9 @@ void SplatEditor::OnSceneLoaded(nvrhi::IBuffer* gaussianBuffer, uint32_t gaussia
     m_PendingEdits.clear();
     ClearHistory();
     m_FreeSnapshotBuffers.clear();
+    m_CurrentPersistentVersion = 0;
+    m_SavedPersistentVersion = 0;
+    m_NextPersistentVersion = 0;
     m_DepthPickPending = false;
     m_DepthPickRecorded = false;
     m_DepthPickInFlight = false;
@@ -257,6 +260,9 @@ void SplatEditor::Shutdown()
     ClearHistory();
     m_FreeSnapshotBuffers.clear();
     m_StateByteSize = 0;
+    m_CurrentPersistentVersion = 0;
+    m_SavedPersistentVersion = 0;
+    m_NextPersistentVersion = 0;
     m_DepthPickPending = false;
     m_DepthPickRecorded = false;
     m_DepthPickInFlight = false;
@@ -348,17 +354,17 @@ void SplatEditor::PushUndoSnapshot(nvrhi::ICommandList* cmd)
 
     nvrhi::BufferHandle snap = AcquireSnapshotBuffer();
     cmd->copyBuffer(snap, 0, m_StateBuffer, 0, m_StateByteSize);
-    m_UndoStack.push_back(std::move(snap));
+    m_UndoStack.push_back({ std::move(snap), m_CurrentPersistentVersion });
 
     while (m_UndoStack.size() > m_MaxHistory)
     {
-        ReleaseSnapshotBuffer(std::move(m_UndoStack.front()));
+        ReleaseSnapshotBuffer(std::move(m_UndoStack.front().buffer));
         m_UndoStack.pop_front();
     }
 
     while (!m_RedoStack.empty())
     {
-        ReleaseSnapshotBuffer(std::move(m_RedoStack.back()));
+        ReleaseSnapshotBuffer(std::move(m_RedoStack.back().buffer));
         m_RedoStack.pop_back();
     }
 }
@@ -367,12 +373,12 @@ void SplatEditor::ClearHistory()
 {
     while (!m_UndoStack.empty())
     {
-        ReleaseSnapshotBuffer(std::move(m_UndoStack.front()));
+        ReleaseSnapshotBuffer(std::move(m_UndoStack.front().buffer));
         m_UndoStack.pop_front();
     }
     while (!m_RedoStack.empty())
     {
-        ReleaseSnapshotBuffer(std::move(m_RedoStack.back()));
+        ReleaseSnapshotBuffer(std::move(m_RedoStack.back().buffer));
         m_RedoStack.pop_back();
     }
     m_PendingHistoryActions.clear();
@@ -416,6 +422,60 @@ void SplatEditor::EndEditGroup()
     m_GroupSnapshotTaken = false;
 }
 
+bool SplatEditor::ReadbackState(std::vector<uint32_t>& outStates) const
+{
+    outStates.clear();
+    if (!HasScene() || !m_Device || !m_StateBuffer || m_GaussianCount == 0)
+        return false;
+
+    const uint64_t byteSize = static_cast<uint64_t>(m_GaussianCount) * sizeof(uint32_t);
+    nvrhi::BufferDesc stagingDesc;
+    stagingDesc.byteSize = byteSize;
+    stagingDesc.cpuAccess = nvrhi::CpuAccessMode::Read;
+    stagingDesc.initialState = nvrhi::ResourceStates::CopyDest;
+    stagingDesc.keepInitialState = true;
+    nvrhi::BufferHandle stagingBuffer = m_Device->createBuffer(stagingDesc);
+    if (!stagingBuffer)
+        return false;
+
+    nvrhi::CommandListHandle cmd = m_Device->createCommandList();
+    cmd->open();
+    cmd->copyBuffer(stagingBuffer, 0, m_StateBuffer, 0, byteSize);
+    cmd->close();
+    m_Device->executeCommandList(cmd);
+    m_Device->waitForIdle();
+
+    void* mapped = m_Device->mapBuffer(stagingBuffer, nvrhi::CpuAccessMode::Read);
+    if (!mapped)
+        return false;
+
+    outStates.resize(m_GaussianCount);
+    std::memcpy(outStates.data(), mapped, static_cast<size_t>(byteSize));
+    m_Device->unmapBuffer(stagingBuffer);
+    return true;
+}
+
+bool SplatEditor::UploadState(const std::vector<uint32_t>& states)
+{
+    if (!HasScene() || !m_Device || !m_StateBuffer || states.size() != m_GaussianCount)
+        return false;
+
+    const uint64_t byteSize = static_cast<uint64_t>(m_GaussianCount) * sizeof(uint32_t);
+    nvrhi::CommandListHandle cmd = m_Device->createCommandList();
+    cmd->open();
+    cmd->writeBuffer(m_StateBuffer, states.data(), static_cast<size_t>(byteSize));
+    cmd->close();
+    m_Device->executeCommandList(cmd);
+    m_Device->waitForIdle();
+
+    m_PendingEdits.clear();
+    ClearHistory();
+    m_CurrentPersistentVersion = 0;
+    m_SavedPersistentVersion = 0;
+    m_NextPersistentVersion = 0;
+    return true;
+}
+
 bool SplatEditor::ExecutePendingEdits(
     nvrhi::ICommandList* cmd,
     const glm::mat4& modelView,
@@ -439,24 +499,26 @@ bool SplatEditor::ExecutePendingEdits(
             {
                 nvrhi::BufferHandle redoBuf = AcquireSnapshotBuffer();
                 cmd->copyBuffer(redoBuf, 0, m_StateBuffer, 0, m_StateByteSize);
-                m_RedoStack.push_back(std::move(redoBuf));
+                m_RedoStack.push_back({ std::move(redoBuf), m_CurrentPersistentVersion });
 
-                nvrhi::BufferHandle undoBuf = std::move(m_UndoStack.back());
+                HistoryEntry undoEntry = std::move(m_UndoStack.back());
                 m_UndoStack.pop_back();
-                cmd->copyBuffer(m_StateBuffer, 0, undoBuf, 0, m_StateByteSize);
-                ReleaseSnapshotBuffer(std::move(undoBuf));
+                cmd->copyBuffer(m_StateBuffer, 0, undoEntry.buffer, 0, m_StateByteSize);
+                m_CurrentPersistentVersion = undoEntry.persistentVersion;
+                ReleaseSnapshotBuffer(std::move(undoEntry.buffer));
                 stateChanged = true;
             }
             else if (action == HistoryAction::Redo && !m_RedoStack.empty())
             {
                 nvrhi::BufferHandle undoBuf = AcquireSnapshotBuffer();
                 cmd->copyBuffer(undoBuf, 0, m_StateBuffer, 0, m_StateByteSize);
-                m_UndoStack.push_back(std::move(undoBuf));
+                m_UndoStack.push_back({ std::move(undoBuf), m_CurrentPersistentVersion });
 
-                nvrhi::BufferHandle redoBuf = std::move(m_RedoStack.back());
+                HistoryEntry redoEntry = std::move(m_RedoStack.back());
                 m_RedoStack.pop_back();
-                cmd->copyBuffer(m_StateBuffer, 0, redoBuf, 0, m_StateByteSize);
-                ReleaseSnapshotBuffer(std::move(redoBuf));
+                cmd->copyBuffer(m_StateBuffer, 0, redoEntry.buffer, 0, m_StateByteSize);
+                m_CurrentPersistentVersion = redoEntry.persistentVersion;
+                ReleaseSnapshotBuffer(std::move(redoEntry.buffer));
                 stateChanged = true;
             }
         }
@@ -514,6 +576,8 @@ bool SplatEditor::ExecutePendingEdits(
         cmd->setComputeState(state);
         cmd->setPushConstants(&pc, sizeof(EditPushConstant));
         cmd->dispatch(groups);
+        if (edit.op == EditOp::DeleteSelected)
+            m_CurrentPersistentVersion = ++m_NextPersistentVersion;
         stateChanged = true;
     }
 

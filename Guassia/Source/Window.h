@@ -22,12 +22,15 @@ public:
 
 	GLFWwindow* GetHandle() const { return m_Handle; }
 
+	void SetTitle(const std::string& title);
 	void SetScrollCallback(std::function<void(double, double)> callback) { m_ScrollCallback = callback; }
+	void SetCloseCallback(std::function<void()> callback) { m_CloseCallback = std::move(callback); }
 
 private:
 	GLFWwindow* m_Handle = nullptr;
 	bool m_Resized = false;
 	std::function<void(double, double)> m_ScrollCallback;
+	std::function<void()> m_CloseCallback;
 
 };
 

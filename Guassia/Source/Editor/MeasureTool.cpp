@@ -96,11 +96,35 @@ void MeasureTool::OnCancel()
 
 void MeasureTool::ClearMeasurements()
 {
+    const bool hadData = !m_Measurements.empty() || !m_Polylines.empty() || !m_Angles.empty();
     m_Measurements.clear();
     m_HasPendingA = false;
     m_Polylines.clear();
     m_PendingPoly.clear();
     m_Angles.clear();
+    m_PendingAngle.clear();
+    m_HasCalibA = false;
+    m_HasCalibB = false;
+    if (hadData)
+        ++m_Revision;
+}
+
+void MeasureTool::LoadSerializedData(
+    std::vector<Measurement> distances,
+    std::vector<PolylineMeasurement> polylines,
+    std::vector<AngleMeasurement> angles,
+    float unitScale,
+    int unitIndex,
+    bool showComponents)
+{
+    m_Measurements = std::move(distances);
+    m_Polylines = std::move(polylines);
+    m_Angles = std::move(angles);
+    m_UnitScale = (unitScale > 0.0f) ? unitScale : 1.0f;
+    m_UnitIndex = std::clamp(unitIndex, 0, kUnitCount - 1);
+    m_ShowComponents = showComponents;
+    m_HasPendingA = false;
+    m_PendingPoly.clear();
     m_PendingAngle.clear();
     m_HasCalibA = false;
     m_HasCalibB = false;
@@ -183,6 +207,7 @@ void MeasureTool::OnInput(const ViewportInput& input, SplatEditor& editor)
             {
                 m_Measurements.push_back({ m_PendingA, pickedPos });
                 m_HasPendingA = false;
+                ++m_Revision;
             }
             break;
 
@@ -196,6 +221,7 @@ void MeasureTool::OnInput(const ViewportInput& input, SplatEditor& editor)
             {
                 m_Angles.push_back({ m_PendingAngle[0], m_PendingAngle[1], m_PendingAngle[2] });
                 m_PendingAngle.clear();
+                ++m_Revision;
             }
             break;
 
@@ -220,6 +246,7 @@ void MeasureTool::OnInput(const ViewportInput& input, SplatEditor& editor)
     {
         m_Polylines.push_back({ std::move(m_PendingPoly), false });
         m_PendingPoly.clear();
+        ++m_Revision;
         return;
     }
 
@@ -242,6 +269,7 @@ void MeasureTool::OnInput(const ViewportInput& input, SplatEditor& editor)
             {
                 m_Polylines.push_back({ std::move(m_PendingPoly), true });
                 m_PendingPoly.clear();
+                ++m_Revision;
                 return;
             }
         }
@@ -563,9 +591,12 @@ void MeasureTool::OnRenderInspector()
     }
 
     ImGui::Spacing();
-    ImGui::DragFloat("Scale##unitScale", &m_UnitScale, 0.01f, 0.0001f, 100000.0f, "%.4f");
-    ImGui::Combo("Unit", &m_UnitIndex, kUnitLabels, kUnitCount);
-    ImGui::Checkbox("Show dX/dY/dZ", &m_ShowComponents);
+    if (ImGui::DragFloat("Scale##unitScale", &m_UnitScale, 0.01f, 0.0001f, 100000.0f, "%.4f"))
+        ++m_Revision;
+    if (ImGui::Combo("Unit", &m_UnitIndex, kUnitLabels, kUnitCount))
+        ++m_Revision;
+    if (ImGui::Checkbox("Show dX/dY/dZ", &m_ShowComponents))
+        ++m_Revision;
 
     // Calibration controls
     if (m_Mode == MeasureMode::Calibrate)
@@ -583,6 +614,7 @@ void MeasureTool::OnRenderInspector()
             {
                 m_UnitScale = m_CalibTargetLength / rawDist;
                 m_UnitIndex = m_CalibUnitIndex;
+                ++m_Revision;
             }
         }
         else if (m_HasCalibA)
@@ -606,6 +638,7 @@ void MeasureTool::OnRenderInspector()
             {
                 m_Polylines.push_back({ std::move(m_PendingPoly), false });
                 m_PendingPoly.clear();
+                ++m_Revision;
             }
         }
         if (m_PendingPoly.size() >= 3)
@@ -615,6 +648,7 @@ void MeasureTool::OnRenderInspector()
             {
                 m_Polylines.push_back({ std::move(m_PendingPoly), true });
                 m_PendingPoly.clear();
+                ++m_Revision;
             }
         }
         ImGui::SameLine();
@@ -656,7 +690,10 @@ void MeasureTool::OnRenderInspector()
         ImGui::PopID();
     }
     if (removeDist < m_Measurements.size())
+    {
         m_Measurements.erase(m_Measurements.begin() + static_cast<ptrdiff_t>(removeDist));
+        ++m_Revision;
+    }
 
     // Polylines
     size_t removePoly = m_Polylines.size();
@@ -685,7 +722,10 @@ void MeasureTool::OnRenderInspector()
         ImGui::PopID();
     }
     if (removePoly < m_Polylines.size())
+    {
         m_Polylines.erase(m_Polylines.begin() + static_cast<ptrdiff_t>(removePoly));
+        ++m_Revision;
+    }
 
     // Angles
     size_t removeAngle = m_Angles.size();
@@ -701,7 +741,10 @@ void MeasureTool::OnRenderInspector()
         ImGui::PopID();
     }
     if (removeAngle < m_Angles.size())
+    {
         m_Angles.erase(m_Angles.begin() + static_cast<ptrdiff_t>(removeAngle));
+        ++m_Revision;
+    }
 }
 
 } // namespace gs::editor

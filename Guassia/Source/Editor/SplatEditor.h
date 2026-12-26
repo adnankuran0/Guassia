@@ -49,6 +49,11 @@ public:
     void BeginEditGroup();
     void EndEditGroup();
 
+    bool ReadbackState(std::vector<uint32_t>& outStates) const;
+    bool UploadState(const std::vector<uint32_t>& states);
+    bool IsDirty() const { return m_CurrentPersistentVersion != m_SavedPersistentVersion; }
+    void MarkSaved() { m_SavedPersistentVersion = m_CurrentPersistentVersion; }
+
     bool ExecutePendingEdits(
         nvrhi::ICommandList* cmd,
         const glm::mat4& modelView,
@@ -60,6 +65,12 @@ private:
     {
         Undo,
         Redo,
+    };
+
+    struct HistoryEntry
+    {
+        nvrhi::BufferHandle buffer;
+        uint64_t persistentVersion = 0;
     };
 
     static constexpr size_t MAX_HISTORY_BYTES = 256u * 1024u * 1024u;
@@ -123,10 +134,13 @@ private:
 
     std::vector<EditCommand> m_PendingEdits;
     std::vector<HistoryAction> m_PendingHistoryActions;
-    std::deque<nvrhi::BufferHandle> m_UndoStack;
-    std::vector<nvrhi::BufferHandle> m_RedoStack;
+    std::deque<HistoryEntry> m_UndoStack;
+    std::vector<HistoryEntry> m_RedoStack;
     std::vector<nvrhi::BufferHandle> m_FreeSnapshotBuffers;
     uint64_t m_StateByteSize = 0;
+    uint64_t m_CurrentPersistentVersion = 0;
+    uint64_t m_SavedPersistentVersion = 0;
+    uint64_t m_NextPersistentVersion = 0;
     size_t m_MaxHistory = 32;
     bool m_InEditGroup = false;
     bool m_GroupSnapshotTaken = false;
