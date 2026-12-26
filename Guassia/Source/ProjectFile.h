@@ -6,6 +6,7 @@
 #include <vector>
 #include "glm/glm.hpp"
 #include "Editor/MeasureTool.h"
+#include "PLYLoader.h"
 #include "Physics/VoxelGrid.h"
 #include "UI/Panels/InspectorPanel.h"
 
@@ -25,7 +26,11 @@ struct ProjectData
     // Render & physics settings
     gs::ui::RenderSettings renderSettings{};
     gs::physics::VoxelBuildSettings voxelSettings{};
+    gs::CropSettings cropSettings{};
     bool xray = true;
+
+    // Camera bookmarks
+    std::vector<gs::ui::CameraBookmark> bookmarks;
 
     // Measurements
     float measureUnitScale = 1.0f;

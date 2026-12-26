@@ -1,4 +1,5 @@
 #include "Editor/SplatEditor.h"
+#include "PLYLoader.h"
 #include "Utils.h"
 #include "nvrhi/vulkan.h"
 #include <algorithm>
@@ -324,6 +325,28 @@ void SplatEditor::QueueDeleteSelected()
     QueueEdit(cmd);
 }
 
+void SplatEditor::QueueDeleteOutsideCrop(const gs::CropSettings& crop)
+{
+    if (crop.shape == gs::CropShape::None)
+        return;
+
+    EditCommand cmd;
+    if (crop.shape == gs::CropShape::Box)
+    {
+        cmd.op = EditOp::DeleteCropBox;
+        cmd.cropMin = crop.boxMin;
+        cmd.cropMax = crop.boxMax;
+    }
+    else
+    {
+        cmd.op = EditOp::DeleteCropSphere;
+        cmd.cropMin = crop.sphereCenter;
+        cmd.cropMax = glm::vec3(crop.sphereRadius, 0.0f, 0.0f);
+    }
+    cmd.cropInvert = crop.invert;
+    QueueEdit(cmd);
+}
+
 nvrhi::BufferHandle SplatEditor::AcquireSnapshotBuffer()
 {
     if (!m_FreeSnapshotBuffers.empty())
@@ -570,13 +593,25 @@ bool SplatEditor::ExecutePendingEdits(
         pc.mode = static_cast<uint32_t>(edit.mode);
         pc.lassoCount = lassoCount;
 
+        if (edit.op == EditOp::DeleteCropBox)
+        {
+            pc.modelView[0] = glm::vec4(edit.cropMin, 0.0f);
+            pc.modelView[1] = glm::vec4(edit.cropMax, 0.0f);
+            pc.shapeParams.x = edit.cropInvert ? 1.0f : 0.0f;
+        }
+        else if (edit.op == EditOp::DeleteCropSphere)
+        {
+            pc.shapeParams = glm::vec4(edit.cropMin, edit.cropMax.x);
+            pc.proj.x = edit.cropInvert ? 1.0f : 0.0f;
+        }
+
         nvrhi::ComputeState state;
         state.pipeline = m_EditPipeline;
         state.addBindingSet(m_EditBindingSet);
         cmd->setComputeState(state);
         cmd->setPushConstants(&pc, sizeof(EditPushConstant));
         cmd->dispatch(groups);
-        if (edit.op == EditOp::DeleteSelected)
+        if (edit.op == EditOp::DeleteSelected || edit.op == EditOp::DeleteCropBox || edit.op == EditOp::DeleteCropSphere)
             m_CurrentPersistentVersion = ++m_NextPersistentVersion;
         stateChanged = true;
     }

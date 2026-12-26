@@ -7,6 +7,8 @@
 #include "glm/glm.hpp"
 #include "Editor/SplatState.h"
 
+namespace gs { struct CropSettings; }
+
 namespace gs::editor {
 
 class SplatEditor
@@ -39,6 +41,7 @@ public:
     void QueueInvertSelection();
     void QueueClearSelection();
     void QueueDeleteSelected();
+    void QueueDeleteOutsideCrop(const gs::CropSettings& crop);
 
     void QueueUndo();
     void QueueRedo();

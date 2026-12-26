@@ -41,6 +41,22 @@ void CameraController::FocusOn(const glm::vec3& worldTarget, float desiredDistan
     m_FocusAnimActive = true;
 }
 
+void CameraController::AnimateTo(const glm::vec3& worldPos, float yaw, float pitch)
+{
+    m_HasOrbitTarget = false;
+    m_IsOrbiting = false;
+
+    m_AnimStartPos = m_Camera.GetPosition();
+    m_AnimGoalPos = worldPos;
+    m_AnimStartYaw = m_Camera.GetYaw();
+    m_AnimStartPitch = m_Camera.GetPitch();
+    m_AnimGoalPitch = glm::clamp(pitch, -89.0f, 89.0f);
+    m_AnimGoalYaw = m_AnimStartYaw + std::remainder(yaw - m_AnimStartYaw, 360.0f);
+
+    m_FocusAnimT = 0.0f;
+    m_FocusAnimActive = true;
+}
+
 void CameraController::ZoomTowardTarget(float scrollDelta)
 {
     if (!m_HasOrbitTarget || std::fabs(scrollDelta) < 1e-4f)

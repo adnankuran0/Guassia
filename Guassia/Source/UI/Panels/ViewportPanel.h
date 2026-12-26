@@ -6,6 +6,10 @@
 #include "nvrhi/nvrhi.h"
 #include "glm/glm.hpp"
 
+namespace gs {
+struct CropSettings;
+}
+
 namespace gs::editor {
 class SplatEditor;
 class ToolManager;
@@ -44,6 +48,8 @@ public:
         m_VoxelGrid = voxelGrid;
         m_OnToggleFPS = std::move(onToggleFPS);
     }
+    void SetCropContext(const gs::CropSettings* crop) { m_Crop = crop; }
+    void SetScreenshotCallback(std::function<void()> onScreenshot) { m_OnScreenshot = std::move(onScreenshot); }
     void SetCameraMatrices(const glm::mat4& model, const glm::mat4& modelView, const glm::mat4& proj)
     {
         m_Model = model;
@@ -70,7 +76,9 @@ private:
     gs::editor::ToolManager* m_ToolManager = nullptr;
     gs::physics::FPSController* m_FPSController = nullptr;
     const gs::physics::VoxelGrid* m_VoxelGrid = nullptr;
+    const gs::CropSettings* m_Crop = nullptr;
     std::function<void()> m_OnToggleFPS;
+    std::function<void()> m_OnScreenshot;
     uint32_t m_Width = 1280;
     uint32_t m_Height = 720;
     bool m_IsHovered = false;

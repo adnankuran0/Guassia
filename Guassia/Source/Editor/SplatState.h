@@ -22,13 +22,15 @@ enum class SelectionMode : uint32_t
 
 enum class EditOp : uint32_t
 {
-    BoxSelect       = 0u,
-    BrushSelect     = 1u,
-    LassoSelect     = 2u,
-    SelectAll       = 3u,
-    InvertSelection = 4u,
-    ClearSelection  = 5u,
-    DeleteSelected  = 6u,
+    BoxSelect        = 0u,
+    BrushSelect      = 1u,
+    LassoSelect      = 2u,
+    SelectAll        = 3u,
+    InvertSelection  = 4u,
+    ClearSelection   = 5u,
+    DeleteSelected   = 6u,
+    DeleteCropBox    = 7u,
+    DeleteCropSphere = 8u,
 };
 
 struct EditCommand
@@ -37,6 +39,9 @@ struct EditCommand
     SelectionMode mode = SelectionMode::Replace;
     glm::vec4 shapeParams = glm::vec4(0.0f);
     std::vector<glm::vec2> lassoPoints;
+    glm::vec3 cropMin = glm::vec3(0.0f);
+    glm::vec3 cropMax = glm::vec3(0.0f);
+    bool cropInvert = false;
 };
 
 } // namespace gs::editor

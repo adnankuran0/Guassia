@@ -72,6 +72,12 @@ layout(std430, set = 0, binding = 6) readonly buffer SplatStateBuf
     uint splatState[];
 };
 
+layout(std140, set = 0, binding = 7) uniform CropBuf
+{
+    vec4 cropMinShape;   // xyz = boxMin or sphereCenter, w = 0 (None), 1 (Box), 2 (Sphere)
+    vec4 cropMaxInvert;  // xyz = boxMax (or x = sphereRadius), w = 0 (KeepInside), 1 (KeepOutside)
+} crop;
+
 const uint STATE_SELECTED = 1u;
 const uint STATE_DELETED  = 2u;
 const uint STATE_HIDDEN   = 4u;
@@ -173,6 +179,23 @@ void main()
 
     Gaussian g = gaussians[gid];
     vec3 inPos = vec3(g.px, g.py, g.pz);
+    if (crop.cropMinShape.w > 0.5)
+    {
+        bool inside = true;
+        if (crop.cropMinShape.w < 1.5)
+        {
+            inside = all(greaterThanEqual(inPos, crop.cropMinShape.xyz)) &&
+                     all(lessThanEqual(inPos, crop.cropMaxInvert.xyz));
+        }
+        else
+        {
+            vec3 d = inPos - crop.cropMinShape.xyz;
+            inside = dot(d, d) <= (crop.cropMaxInvert.x * crop.cropMaxInvert.x);
+        }
+        bool keep = (crop.cropMaxInvert.w > 0.5) ? !inside : inside;
+        if (!keep)
+            return;
+    }
     vec4 viewPos = pc.modelView * vec4(inPos, 1.0);
     if (viewPos.z > -0.1)
         return;

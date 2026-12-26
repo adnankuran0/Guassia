@@ -4,12 +4,14 @@
 #include "tinyply.h"
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <streambuf>
 #include <cmath>
 #include <algorithm>
 #include <stdexcept>
 #include "glm/glm.hpp"
 #include "glm/gtc/packing.hpp"
+#include "glm/gtc/quaternion.hpp"
 
 using namespace gs;
 
@@ -122,7 +124,94 @@ private:
 	const std::atomic<bool>* m_CancelToken = nullptr;
 };
 
+float ReadFloatValue(tinyply::PlyData& data, size_t idx)
+{
+	const uint8_t* ptr = data.buffer.get();
+	switch (data.t)
+	{
+	case tinyply::Type::FLOAT32: return reinterpret_cast<const float*>(ptr)[idx];
+	case tinyply::Type::FLOAT64: return static_cast<float>(reinterpret_cast<const double*>(ptr)[idx]);
+	case tinyply::Type::UINT8:   return static_cast<float>(reinterpret_cast<const uint8_t*>(ptr)[idx]);
+	case tinyply::Type::INT8:    return static_cast<float>(reinterpret_cast<const int8_t*>(ptr)[idx]);
+	case tinyply::Type::UINT16:  return static_cast<float>(reinterpret_cast<const uint16_t*>(ptr)[idx]);
+	case tinyply::Type::INT16:   return static_cast<float>(reinterpret_cast<const int16_t*>(ptr)[idx]);
+	case tinyply::Type::UINT32:  return static_cast<float>(reinterpret_cast<const uint32_t*>(ptr)[idx]);
+	case tinyply::Type::INT32:   return static_cast<float>(reinterpret_cast<const int32_t*>(ptr)[idx]);
+	default: return 0.0f;
+	}
+}
+
+float SanitizeFinite(float v, float fallback)
+{
+	return std::isfinite(v) ? v : fallback;
+}
+
 } // namespace
+
+bool PLYLoader::PeekHeaderInfo(const std::string& path, size_t& outVertexCount, int& outShDegree)
+{
+	outVertexCount = 0;
+	outShDegree = 0;
+
+	std::ifstream ifs(path, std::ios::binary);
+	if (!ifs.is_open())
+		return false;
+
+	std::string line;
+	if (!std::getline(ifs, line))
+		return false;
+	if (line.rfind("ply", 0) != 0)
+		return false;
+
+	int maxRestIdx = -1;
+	while (std::getline(ifs, line))
+	{
+		if (!line.empty() && line.back() == '\r')
+			line.pop_back();
+		if (line == "end_header")
+			break;
+
+		std::istringstream iss(line);
+		std::string tok;
+		iss >> tok;
+		if (tok == "element")
+		{
+			std::string elemName;
+			size_t count = 0;
+			if ((iss >> elemName >> count) && elemName == "vertex")
+				outVertexCount = count;
+		}
+		else if (tok == "property")
+		{
+			std::string typeName;
+			std::string propName;
+			if ((iss >> typeName >> propName) && propName.rfind("f_rest_", 0) == 0)
+			{
+				try
+				{
+					const int idx = std::stoi(propName.substr(7));
+					if (idx > maxRestIdx)
+						maxRestIdx = idx;
+				}
+				catch (...)
+				{
+				}
+			}
+		}
+	}
+
+	const int restCount = maxRestIdx + 1;
+	if (restCount >= 45)
+		outShDegree = 3;
+	else if (restCount >= 24)
+		outShDegree = 2;
+	else if (restCount >= 9)
+		outShDegree = 1;
+	else
+		outShDegree = 0;
+
+	return outVertexCount > 0;
+}
 
 GaussianScene PLYLoader::LoadGaussianData(
 	const std::string& path,
@@ -158,11 +247,28 @@ GaussianScene PLYLoader::LoadGaussianData(
 	tinyply::PlyFile file;
 	file.parse_header(ss);
 
-	std::shared_ptr<tinyply::PlyData> pos, scale, rot, opacity, f_dc, f_rest;
+	std::shared_ptr<tinyply::PlyData> pos, scale, rot, opacity, f_dc, f_rest, rgb;
 
 	pos = file.request_properties_from_element("vertex", { "x", "y", "z" });
-	scale = file.request_properties_from_element("vertex", { "scale_0", "scale_1", "scale_2" });
-	rot = file.request_properties_from_element("vertex", { "rot_0", "rot_1", "rot_2", "rot_3" });
+
+	try
+	{
+		scale = file.request_properties_from_element("vertex", { "scale_0", "scale_1", "scale_2" });
+	}
+	catch (const std::exception&)
+	{
+		scale.reset();
+	}
+
+	try
+	{
+		rot = file.request_properties_from_element("vertex", { "rot_0", "rot_1", "rot_2", "rot_3" });
+	}
+	catch (const std::exception&)
+	{
+		rot.reset();
+	}
+
 	bool isLinearOpacity = false;
 	try
 	{
@@ -170,10 +276,43 @@ GaussianScene PLYLoader::LoadGaussianData(
 	}
 	catch (const std::exception&)
 	{
-		opacity = file.request_properties_from_element("vertex", { "opacity_linear" });
-		isLinearOpacity = true;
+		try
+		{
+			opacity = file.request_properties_from_element("vertex", { "opacity_linear" });
+			isLinearOpacity = true;
+		}
+		catch (const std::exception&)
+		{
+			try
+			{
+				opacity = file.request_properties_from_element("vertex", { "alpha" });
+				isLinearOpacity = true;
+			}
+			catch (const std::exception&)
+			{
+				opacity.reset();
+			}
+		}
 	}
-	f_dc = file.request_properties_from_element("vertex", { "f_dc_0", "f_dc_1", "f_dc_2" });
+
+	bool hasRgbColor = false;
+	try
+	{
+		f_dc = file.request_properties_from_element("vertex", { "f_dc_0", "f_dc_1", "f_dc_2" });
+	}
+	catch (const std::exception&)
+	{
+		f_dc.reset();
+		try
+		{
+			rgb = file.request_properties_from_element("vertex", { "red", "green", "blue" });
+			hasRgbColor = true;
+		}
+		catch (const std::exception&)
+		{
+			rgb.reset();
+		}
+	}
 
 	int shDegree = 0;
 	int restPerChannel = 0;
@@ -212,11 +351,17 @@ GaussianScene PLYLoader::LoadGaussianData(
 	checkCancel();
 
 	const size_t count = pos->count;
-	const float* p_pos = reinterpret_cast<const float*>(pos->buffer.get());
-	const float* p_scale = reinterpret_cast<const float*>(scale->buffer.get());
-	const float* p_rot = reinterpret_cast<const float*>(rot->buffer.get());
-	const float* p_opac = reinterpret_cast<const float*>(opacity->buffer.get());
-	const float* p_dc = reinterpret_cast<const float*>(f_dc->buffer.get());
+	const bool posF32 = (pos->t == tinyply::Type::FLOAT32);
+	const bool scaleF32 = (scale && scale->t == tinyply::Type::FLOAT32);
+	const bool rotF32 = (rot && rot->t == tinyply::Type::FLOAT32);
+	const bool opacF32 = (opacity && opacity->t == tinyply::Type::FLOAT32);
+	const bool dcF32 = (f_dc && f_dc->t == tinyply::Type::FLOAT32);
+
+	const float* p_pos = posF32 ? reinterpret_cast<const float*>(pos->buffer.get()) : nullptr;
+	const float* p_scale = scaleF32 ? reinterpret_cast<const float*>(scale->buffer.get()) : nullptr;
+	const float* p_rot = rotF32 ? reinterpret_cast<const float*>(rot->buffer.get()) : nullptr;
+	const float* p_opac = opacF32 ? reinterpret_cast<const float*>(opacity->buffer.get()) : nullptr;
+	const float* p_dc = dcF32 ? reinterpret_cast<const float*>(f_dc->buffer.get()) : nullptr;
 
 	constexpr float SH_C0 = 0.28209479177387814f;
 	GaussianScene scene;
@@ -241,33 +386,52 @@ GaussianScene PLYLoader::LoadGaussianData(
 
 		Gaussian& g = scene.gaussians[i];
 
-		g.pos[0] = p_pos[i * 3];
-		g.pos[1] = p_pos[i * 3 + 1];
-		g.pos[2] = p_pos[i * 3 + 2];
+		const float px = posF32 ? p_pos[i * 3 + 0] : ReadFloatValue(*pos, i * 3 + 0);
+		const float py = posF32 ? p_pos[i * 3 + 1] : ReadFloatValue(*pos, i * 3 + 1);
+		const float pz = posF32 ? p_pos[i * 3 + 2] : ReadFloatValue(*pos, i * 3 + 2);
+		g.pos[0] = SanitizeFinite(px, 0.0f);
+		g.pos[1] = SanitizeFinite(py, 0.0f);
+		g.pos[2] = SanitizeFinite(pz, 0.0f);
 
-		float sx = std::exp(p_scale[i * 3]);
-		float sy = std::exp(p_scale[i * 3 + 1]);
-		float sz = std::exp(p_scale[i * 3 + 2]);
-
-		float qw = p_rot[i * 4];
-		float qx = p_rot[i * 4 + 1];
-		float qy = p_rot[i * 4 + 2];
-		float qz = p_rot[i * 4 + 3];
-		float len = std::sqrt(qw * qw + qx * qx + qy * qy + qz * qz);
-		if (len > 1e-8f)
+		float sx = 0.01f;
+		float sy = 0.01f;
+		float sz = 0.01f;
+		if (scale)
 		{
-			float inv_len = 1.0f / len;
-			qw *= inv_len;
-			qx *= inv_len;
-			qy *= inv_len;
-			qz *= inv_len;
+			const float lsx = scaleF32 ? p_scale[i * 3 + 0] : ReadFloatValue(*scale, i * 3 + 0);
+			const float lsy = scaleF32 ? p_scale[i * 3 + 1] : ReadFloatValue(*scale, i * 3 + 1);
+			const float lsz = scaleF32 ? p_scale[i * 3 + 2] : ReadFloatValue(*scale, i * 3 + 2);
+			sx = SanitizeFinite(std::exp(lsx), 0.01f);
+			sy = SanitizeFinite(std::exp(lsy), 0.01f);
+			sz = SanitizeFinite(std::exp(lsz), 0.01f);
 		}
-		else
+
+		float qw = 1.0f;
+		float qx = 0.0f;
+		float qy = 0.0f;
+		float qz = 0.0f;
+		if (rot)
 		{
-			qw = 1.0f;
-			qx = 0.0f;
-			qy = 0.0f;
-			qz = 0.0f;
+			qw = SanitizeFinite(rotF32 ? p_rot[i * 4 + 0] : ReadFloatValue(*rot, i * 4 + 0), 1.0f);
+			qx = SanitizeFinite(rotF32 ? p_rot[i * 4 + 1] : ReadFloatValue(*rot, i * 4 + 1), 0.0f);
+			qy = SanitizeFinite(rotF32 ? p_rot[i * 4 + 2] : ReadFloatValue(*rot, i * 4 + 2), 0.0f);
+			qz = SanitizeFinite(rotF32 ? p_rot[i * 4 + 3] : ReadFloatValue(*rot, i * 4 + 3), 0.0f);
+			float len = std::sqrt(qw * qw + qx * qx + qy * qy + qz * qz);
+			if (len > 1e-8f)
+			{
+				float inv_len = 1.0f / len;
+				qw *= inv_len;
+				qx *= inv_len;
+				qy *= inv_len;
+				qz *= inv_len;
+			}
+			else
+			{
+				qw = 1.0f;
+				qx = 0.0f;
+				qy = 0.0f;
+				qz = 0.0f;
+			}
 		}
 
 		if (qw < 0.0f)
@@ -278,13 +442,40 @@ GaussianScene PLYLoader::LoadGaussianData(
 			qz = -qz;
 		}
 
-		float opac = isLinearOpacity
-			? std::clamp(p_opac[i], 0.0f, 1.0f)
-			: 1.0f / (1.0f + std::exp(-p_opac[i]));
+		float opac = 1.0f;
+		if (opacity)
+		{
+			const float rawOp = SanitizeFinite(opacF32 ? p_opac[i] : ReadFloatValue(*opacity, i), isLinearOpacity ? 1.0f : 0.0f);
+			if (isLinearOpacity)
+			{
+				const float normOp = (opacity->t == tinyply::Type::UINT8) ? (rawOp / 255.0f) : rawOp;
+				opac = std::clamp(normOp, 0.0f, 1.0f);
+			}
+			else
+			{
+				opac = 1.0f / (1.0f + std::exp(-rawOp));
+			}
+		}
 
-		float cr = 0.5f + SH_C0 * p_dc[i * 3];
-		float cg = 0.5f + SH_C0 * p_dc[i * 3 + 1];
-		float cb = 0.5f + SH_C0 * p_dc[i * 3 + 2];
+		float cr = 0.8f;
+		float cg = 0.8f;
+		float cb = 0.8f;
+		if (f_dc)
+		{
+			const float dr = SanitizeFinite(dcF32 ? p_dc[i * 3 + 0] : ReadFloatValue(*f_dc, i * 3 + 0), 0.0f);
+			const float dg = SanitizeFinite(dcF32 ? p_dc[i * 3 + 1] : ReadFloatValue(*f_dc, i * 3 + 1), 0.0f);
+			const float db = SanitizeFinite(dcF32 ? p_dc[i * 3 + 2] : ReadFloatValue(*f_dc, i * 3 + 2), 0.0f);
+			cr = 0.5f + SH_C0 * dr;
+			cg = 0.5f + SH_C0 * dg;
+			cb = 0.5f + SH_C0 * db;
+		}
+		else if (hasRgbColor && rgb)
+		{
+			const float scaleRgb = (rgb->t == tinyply::Type::UINT8) ? (1.0f / 255.0f) : 1.0f;
+			cr = std::clamp(SanitizeFinite(ReadFloatValue(*rgb, i * 3 + 0) * scaleRgb, 0.8f), 0.0f, 1.0f);
+			cg = std::clamp(SanitizeFinite(ReadFloatValue(*rgb, i * 3 + 1) * scaleRgb, 0.8f), 0.0f, 1.0f);
+			cb = std::clamp(SanitizeFinite(ReadFloatValue(*rgb, i * 3 + 2) * scaleRgb, 0.8f), 0.0f, 1.0f);
+		}
 
 		g.scaleXY = glm::packHalf2x16(glm::vec2(sx, sy));
 		g.scaleZ_opacity = glm::packHalf2x16(glm::vec2(sz, opac));
@@ -296,7 +487,8 @@ GaussianScene PLYLoader::LoadGaussianData(
 	if (hasRest)
 	{
 		report(0.80f, "Packing Spherical Harmonics...");
-		const float* p_rest = reinterpret_cast<const float*>(f_rest->buffer.get());
+		const bool restF32 = (f_rest->t == tinyply::Type::FLOAT32);
+		const float* p_rest = restF32 ? reinterpret_cast<const float*>(f_rest->buffer.get()) : nullptr;
 		const size_t restStride = static_cast<size_t>(restPerChannel) * 3;
 		for (size_t i = 0; i < count; ++i)
 		{
@@ -306,13 +498,13 @@ GaussianScene PLYLoader::LoadGaussianData(
 				report(0.80f + 0.15f * frac, "Packing Spherical Harmonics...");
 			}
 
-			const float* src = p_rest + i * restStride;
+			const size_t baseIdx = i * restStride;
 			float tmp[46] = {};
 			for (int j = 0; j < restPerChannel; ++j)
 			{
-				tmp[j * 3 + 0] = src[j];
-				tmp[j * 3 + 1] = src[restPerChannel + j];
-				tmp[j * 3 + 2] = src[restPerChannel * 2 + j];
+				tmp[j * 3 + 0] = SanitizeFinite(restF32 ? p_rest[baseIdx + j] : ReadFloatValue(*f_rest, baseIdx + j), 0.0f);
+				tmp[j * 3 + 1] = SanitizeFinite(restF32 ? p_rest[baseIdx + restPerChannel + j] : ReadFloatValue(*f_rest, baseIdx + restPerChannel + j), 0.0f);
+				tmp[j * 3 + 2] = SanitizeFinite(restF32 ? p_rest[baseIdx + restPerChannel * 2 + j] : ReadFloatValue(*f_rest, baseIdx + restPerChannel * 2 + j), 0.0f);
 			}
 			for (int k = 0; k < 23; ++k)
 			{
@@ -330,7 +522,8 @@ ExportStats PLYLoader::SaveGaussianData(
 	const GaussianScene& scene,
 	const std::vector<uint32_t>* states,
 	const ProgressCallback& onProgress,
-	const std::atomic<bool>* cancelToken)
+	const std::atomic<bool>* cancelToken,
+	const ExportOptions& options)
 {
 	auto checkCancel = [&]()
 	{
@@ -351,7 +544,10 @@ ExportStats PLYLoader::SaveGaussianData(
 	stats.totalCount = scene.gaussians.size();
 	for (size_t i = 0; i < stats.totalCount; ++i)
 	{
-		if (states && i < states->size() && ((*states)[i] & gs::editor::StateDeleted) != 0)
+		const bool deleted = states && i < states->size() && ((*states)[i] & gs::editor::StateDeleted) != 0;
+		const auto& gp = scene.gaussians[i].pos;
+		const bool croppedOut = !options.crop.Contains(glm::vec3(gp[0], gp[1], gp[2]));
+		if (deleted || croppedOut)
 			++stats.skippedDeleted;
 		else
 			++stats.exportedCount;
@@ -359,6 +555,20 @@ ExportStats PLYLoader::SaveGaussianData(
 
 	if (stats.exportedCount == 0)
 		throw std::runtime_error("Cannot export PLY: no remaining gaussians.");
+
+	float uniformScale = 1.0f;
+	glm::quat modelQuat(1.0f, 0.0f, 0.0f, 0.0f);
+	if (options.applyTransform)
+	{
+		const glm::vec3 c0(options.modelTransform[0]);
+		const glm::vec3 c1(options.modelTransform[1]);
+		const glm::vec3 c2(options.modelTransform[2]);
+		uniformScale = std::max(1e-6f, glm::length(c0));
+		const float s1 = std::max(1e-6f, glm::length(c1));
+		const float s2 = std::max(1e-6f, glm::length(c2));
+		const glm::mat3 rotMat(c0 / uniformScale, c1 / s1, c2 / s2);
+		modelQuat = glm::normalize(glm::quat_cast(rotMat));
+	}
 
 	int restPerChannel = 0;
 	if (scene.sh.size() >= scene.gaussians.size())
@@ -431,15 +641,21 @@ ExportStats PLYLoader::SaveGaussianData(
 
 		for (size_t i = 0; i < stats.totalCount; ++i)
 		{
-			if (states && i < states->size() && ((*states)[i] & gs::editor::StateDeleted) != 0)
+			const bool deleted = states && i < states->size() && ((*states)[i] & gs::editor::StateDeleted) != 0;
+			const Gaussian& g = scene.gaussians[i];
+			const glm::vec3 rawPos(g.pos[0], g.pos[1], g.pos[2]);
+			if (deleted || !options.crop.Contains(rawPos))
 				continue;
 
-			const Gaussian& g = scene.gaussians[i];
 			float* dst = chunk.data() + chunkCount * floatsPerVertex;
 
-			dst[0] = g.pos[0];
-			dst[1] = g.pos[1];
-			dst[2] = g.pos[2];
+			glm::vec3 outPos = rawPos;
+			if (options.applyTransform)
+				outPos = glm::vec3(options.modelTransform * glm::vec4(rawPos, 1.0f));
+
+			dst[0] = outPos.x;
+			dst[1] = outPos.y;
+			dst[2] = outPos.z;
 
 			const glm::vec2 scaleXY = glm::unpackHalf2x16(g.scaleXY);
 			const glm::vec2 scaleZOpac = glm::unpackHalf2x16(g.scaleZ_opacity);
@@ -447,16 +663,23 @@ ExportStats PLYLoader::SaveGaussianData(
 			const glm::vec2 rotZColorR = glm::unpackHalf2x16(g.rotZ_colorR);
 			const glm::vec2 colorGB = glm::unpackHalf2x16(g.colorGB);
 
-			const float sx = scaleXY.x;
-			const float sy = scaleXY.y;
-			const float sz = scaleZOpac.x;
+			float sx = scaleXY.x;
+			float sy = scaleXY.y;
+			float sz = scaleZOpac.x;
 			const float opac = scaleZOpac.y;
-			const float qx = rotXY.x;
-			const float qy = rotXY.y;
-			const float qz = rotZColorR.x;
+			float qx = rotXY.x;
+			float qy = rotXY.y;
+			float qz = rotZColorR.x;
 			const float cr = rotZColorR.y;
 			const float cg = colorGB.x;
 			const float cb = colorGB.y;
+
+			if (options.applyTransform)
+			{
+				sx *= uniformScale;
+				sy *= uniformScale;
+				sz *= uniformScale;
+			}
 
 			size_t offset = 3;
 			dst[offset++] = (cr - 0.5f) / SH_C0;
@@ -487,7 +710,17 @@ ExportStats PLYLoader::SaveGaussianData(
 			dst[offset++] = std::log(std::max(sy, 1e-8f));
 			dst[offset++] = std::log(std::max(sz, 1e-8f));
 
-			const float qw = std::sqrt(std::max(0.0f, 1.0f - qx * qx - qy * qy - qz * qz));
+			float qw = std::sqrt(std::max(0.0f, 1.0f - qx * qx - qy * qy - qz * qz));
+			if (options.applyTransform)
+			{
+				glm::quat qFinal = glm::normalize(modelQuat * glm::quat(qw, qx, qy, qz));
+				if (qFinal.w < 0.0f)
+					qFinal = -qFinal;
+				qw = qFinal.w;
+				qx = qFinal.x;
+				qy = qFinal.y;
+				qz = qFinal.z;
+			}
 			dst[offset++] = qw;
 			dst[offset++] = qx;
 			dst[offset++] = qy;

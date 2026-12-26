@@ -4,9 +4,54 @@
 #include <functional>
 #include <vector>
 #include <string>
+#include "glm/glm.hpp"
 
 namespace gs
 {
+
+enum class CropShape : uint32_t
+{
+	None = 0,
+	Box = 1,
+	Sphere = 2
+};
+
+struct CropSettings
+{
+	CropShape shape = CropShape::None;
+	bool invert = false;
+	bool showWireframe = true;
+	glm::vec3 boxMin = glm::vec3(-5.0f);
+	glm::vec3 boxMax = glm::vec3(5.0f);
+	glm::vec3 sphereCenter = glm::vec3(0.0f);
+	float sphereRadius = 5.0f;
+
+	bool Contains(const glm::vec3& p) const
+	{
+		if (shape == CropShape::None)
+			return true;
+		bool inside = true;
+		if (shape == CropShape::Box)
+		{
+			inside = (p.x >= boxMin.x && p.x <= boxMax.x &&
+				      p.y >= boxMin.y && p.y <= boxMax.y &&
+				      p.z >= boxMin.z && p.z <= boxMax.z);
+		}
+		else if (shape == CropShape::Sphere)
+		{
+			const glm::vec3 d = p - sphereCenter;
+			inside = glm::dot(d, d) <= (sphereRadius * sphereRadius);
+		}
+		return invert ? !inside : inside;
+	}
+};
+
+struct ExportOptions
+{
+	glm::mat4 modelTransform = glm::mat4(1.0f);
+	bool applyTransform = false;
+	CropSettings crop{};
+};
 
 struct Gaussian
 {
@@ -44,6 +89,8 @@ class PLYLoader
 public:
 	using ProgressCallback = std::function<void(float progress, const std::string& stage)>;
 
+	static bool PeekHeaderInfo(const std::string& path, size_t& outVertexCount, int& outShDegree);
+
 	static GaussianScene LoadGaussianData(
 		const std::string& path,
 		const ProgressCallback& onProgress = nullptr,
@@ -54,7 +101,8 @@ public:
 		const GaussianScene& scene,
 		const std::vector<uint32_t>* states = nullptr,
 		const ProgressCallback& onProgress = nullptr,
-		const std::atomic<bool>* cancelToken = nullptr);
+		const std::atomic<bool>* cancelToken = nullptr,
+		const ExportOptions& options = {});
 };
 
 }

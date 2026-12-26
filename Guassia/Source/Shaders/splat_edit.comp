@@ -57,8 +57,10 @@ const uint OP_BRUSH_SELECT     = 1u;
 const uint OP_LASSO_SELECT     = 2u;
 const uint OP_SELECT_ALL       = 3u;
 const uint OP_INVERT_SELECTION = 4u;
-const uint OP_CLEAR_SELECTION  = 5u;
-const uint OP_DELETE_SELECTED  = 6u;
+const uint OP_CLEAR_SELECTION    = 5u;
+const uint OP_DELETE_SELECTED    = 6u;
+const uint OP_DELETE_CROP_BOX    = 7u;
+const uint OP_DELETE_CROP_SPHERE = 8u;
 
 const uint MODE_REPLACE  = 0u;
 const uint MODE_ADD      = 1u;
@@ -110,6 +112,31 @@ void main()
         else if (pc.op == OP_DELETE_SELECTED)
         {
             if ((state & STATE_SELECTED) != 0u)
+                state = (state | STATE_DELETED) & ~STATE_SELECTED;
+        }
+        else if (pc.op == OP_DELETE_CROP_BOX)
+        {
+            Gaussian gCrop = gaussians[gid];
+            vec3 p = vec3(gCrop.px, gCrop.py, gCrop.pz);
+            vec3 bMin = pc.modelView[0].xyz;
+            vec3 bMax = pc.modelView[1].xyz;
+            bool inv = (pc.shapeParams.x > 0.5);
+            bool inside = all(greaterThanEqual(p, bMin)) && all(lessThanEqual(p, bMax));
+            bool keep = inv ? !inside : inside;
+            if (!keep)
+                state = (state | STATE_DELETED) & ~STATE_SELECTED;
+        }
+        else if (pc.op == OP_DELETE_CROP_SPHERE)
+        {
+            Gaussian gCrop = gaussians[gid];
+            vec3 p = vec3(gCrop.px, gCrop.py, gCrop.pz);
+            vec3 center = pc.shapeParams.xyz;
+            float r = pc.shapeParams.w;
+            bool inv = (pc.proj.x > 0.5);
+            vec3 d = p - center;
+            bool inside = dot(d, d) <= (r * r);
+            bool keep = inv ? !inside : inside;
+            if (!keep)
                 state = (state | STATE_DELETED) & ~STATE_SELECTED;
         }
         splatState[gid] = state;

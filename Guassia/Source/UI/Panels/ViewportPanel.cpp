@@ -1,10 +1,12 @@
 #include "UI/Panels/ViewportPanel.h"
 #include "UI/UITheme.h"
+#include "PLYLoader.h"
 #include "Editor/SplatEditor.h"
 #include "Editor/ToolManager.h"
 #include "Physics/FPSController.h"
 #include "Physics/VoxelGrid.h"
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace gs::ui {
@@ -103,6 +105,10 @@ void ViewportPanel::OnRender()
             ImGui::SameLine();
             modeButton("Measure", activeIdx == 3, "Measure tool [M]", [&]() {
                 m_ToolManager->SetActiveTool(3);
+            });
+            ImGui::SameLine();
+            modeButton("Transform", activeIdx == 5, "Transform gizmo [T]", [&]() {
+                m_ToolManager->SetActiveTool(5);
             });
 
             // Sub-tools & actions only visible in Selection mode
@@ -220,6 +226,15 @@ void ViewportPanel::OnRender()
                 if (wasShowDebug)
                     ImGui::PopStyleColor();
 
+                if (m_OnScreenshot)
+                {
+                    ImGui::SameLine();
+                    if (ImGui::Button("Shot"))
+                        m_OnScreenshot();
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                        ImGui::SetTooltip("Save Screenshot (PNG) [F12]");
+                }
+
                 if (fpsActive)
                 {
                     ImGui::SameLine();
@@ -265,6 +280,82 @@ void ViewportPanel::OnRender()
 
         ImDrawList* drawList = ImGui::GetWindowDrawList();
         drawList->PushClipRect(imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y), true);
+
+        // 3D Crop Volume Wireframe Overlay
+        if (m_Crop && m_Crop->shape != gs::CropShape::None && m_Crop->showWireframe)
+        {
+            const glm::mat4 mvp = m_Proj * m_ModelView;
+            auto projLocal = [&](const glm::vec3& p, ImVec2& out) -> bool
+            {
+                const glm::vec4 clip = mvp * glm::vec4(p, 1.0f);
+                if (clip.w <= 0.0001f)
+                    return false;
+                const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                if (ndc.z < 0.0f || ndc.z > 1.0f)
+                    return false;
+                out = ImVec2(
+                    imageMin.x + (ndc.x * 0.5f + 0.5f) * imageSize.x,
+                    imageMin.y + (0.5f - ndc.y * 0.5f) * imageSize.y);
+                return true;
+            };
+
+            const ImU32 cropCol = m_Crop->invert ? IM_COL32(251, 146, 60, 220) : IM_COL32(56, 189, 248, 220);
+            if (m_Crop->shape == gs::CropShape::Box)
+            {
+                const glm::vec3& mn = m_Crop->boxMin;
+                const glm::vec3& mx = m_Crop->boxMax;
+                const glm::vec3 c[8] = {
+                    { mn.x, mn.y, mn.z }, { mx.x, mn.y, mn.z },
+                    { mn.x, mx.y, mn.z }, { mx.x, mx.y, mn.z },
+                    { mn.x, mn.y, mx.z }, { mx.x, mn.y, mx.z },
+                    { mn.x, mx.y, mx.z }, { mx.x, mx.y, mx.z }
+                };
+                constexpr int kEdges[12][2] = {
+                    {0,1},{1,3},{3,2},{2,0},
+                    {4,5},{5,7},{7,6},{6,4},
+                    {0,4},{1,5},{2,6},{3,7}
+                };
+                ImVec2 s[8];
+                bool ok[8];
+                for (int i = 0; i < 8; ++i)
+                    ok[i] = projLocal(c[i], s[i]);
+                for (const auto& e : kEdges)
+                {
+                    if (ok[e[0]] && ok[e[1]])
+                        drawList->AddLine(s[e[0]], s[e[1]], cropCol, 1.8f);
+                }
+            }
+            else if (m_Crop->shape == gs::CropShape::Sphere)
+            {
+                constexpr int kSegs = 48;
+                constexpr float kTwoPi = 6.28318530717958647692f;
+                const glm::vec3 axes[3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+                for (int plane = 0; plane < 3; ++plane)
+                {
+                    const glm::vec3 u = axes[(plane + 1) % 3];
+                    const glm::vec3 v = axes[(plane + 2) % 3];
+                    ImVec2 prev;
+                    bool hasPrev = false;
+                    for (int i = 0; i <= kSegs; ++i)
+                    {
+                        const float a = (static_cast<float>(i) / static_cast<float>(kSegs)) * kTwoPi;
+                        const glm::vec3 p = m_Crop->sphereCenter + (u * std::cos(a) + v * std::sin(a)) * m_Crop->sphereRadius;
+                        ImVec2 sp;
+                        if (projLocal(p, sp))
+                        {
+                            if (hasPrev)
+                                drawList->AddLine(prev, sp, cropCol, 1.6f);
+                            prev = sp;
+                            hasPrev = true;
+                        }
+                        else
+                        {
+                            hasPrev = false;
+                        }
+                    }
+                }
+            }
+        }
 
         // Voxel Surface Wireframe Debug Overlay (visible in both Editor and FPS modes)
         if (m_FPSController && m_VoxelGrid && m_FPSController->GetSettings().showVoxelDebug && !m_VoxelGrid->IsEmpty())

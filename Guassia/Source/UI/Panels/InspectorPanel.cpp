@@ -1,9 +1,11 @@
 #include "UI/Panels/InspectorPanel.h"
 #include "UI/UITheme.h"
+#include "PLYLoader.h"
 #include "Editor/SplatEditor.h"
 #include "Editor/ToolManager.h"
 #include "Physics/FPSController.h"
 #include "Physics/VoxelGrid.h"
+#include <string>
 
 namespace gs::ui {
 
@@ -54,8 +56,73 @@ void InspectorPanel::OnRender()
 
     if (ImGui::CollapsingHeader("Model Transform"))
     {
-        CompactSliderFloat("Rotation Speed", &m_Settings.rotationSpeed, 0.0f, 10.0f, "%.2f rad/s");
+        ImGui::DragFloat3("Position", &m_Settings.modelPosition.x, 0.05f, -1000.0f, 1000.0f, "%.2f");
+        ImGui::DragFloat3("Rotation", &m_Settings.modelRotation.x, 0.5f, -360.0f, 360.0f, "%.1f deg");
         CompactSliderFloat("Model Scale", &m_Settings.modelScale, 0.01f, 20.0f, "%.2fx");
+        CompactSliderFloat("Rotation Speed", &m_Settings.rotationSpeed, 0.0f, 10.0f, "%.2f rad/s");
+
+        const float halfW = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        if (ImGui::Button("Flip X 180", ImVec2(halfW, 0.0f)))
+            m_Settings.modelRotation.x += 180.0f;
+        ImGui::SameLine();
+        if (ImGui::Button("Reset##xform", ImVec2(halfW, 0.0f)))
+        {
+            m_Settings.modelPosition = glm::vec3(0.0f);
+            m_Settings.modelRotation = glm::vec3(0.0f);
+            m_Settings.modelScale = 1.0f;
+            m_Settings.rotationSpeed = 0.0f;
+        }
+        ImGui::Spacing();
+    }
+
+    if (m_Crop && ImGui::CollapsingHeader("Crop Volume"))
+    {
+        int shapeIdx = static_cast<int>(m_Crop->shape);
+        auto shapeBtn = [&](const char* label, int idx)
+        {
+            const bool active = (shapeIdx == idx);
+            if (active)
+                ImGui::PushStyleColor(ImGuiCol_Button, ThemeColors::Accent);
+            if (ImGui::Button(label))
+                m_Crop->shape = static_cast<gs::CropShape>(idx);
+            if (active)
+                ImGui::PopStyleColor();
+        };
+        shapeBtn("Off", 0);
+        ImGui::SameLine();
+        shapeBtn("Box", 1);
+        ImGui::SameLine();
+        shapeBtn("Sphere", 2);
+
+        if (m_Crop->shape != gs::CropShape::None)
+        {
+            ImGui::Checkbox("Invert Crop", &m_Crop->invert);
+            ImGui::SameLine();
+            ImGui::Checkbox("Wireframe", &m_Crop->showWireframe);
+
+            if (m_Crop->shape == gs::CropShape::Box)
+            {
+                ImGui::DragFloat3("Min", &m_Crop->boxMin.x, 0.05f, -1000.0f, 1000.0f, "%.2f");
+                ImGui::DragFloat3("Max", &m_Crop->boxMax.x, 0.05f, -1000.0f, 1000.0f, "%.2f");
+            }
+            else if (m_Crop->shape == gs::CropShape::Sphere)
+            {
+                ImGui::DragFloat3("Center", &m_Crop->sphereCenter.x, 0.05f, -1000.0f, 1000.0f, "%.2f");
+                ImGui::DragFloat("Radius", &m_Crop->sphereRadius, 0.05f, 0.05f, 1000.0f, "%.2f");
+            }
+
+            if (m_OnFitCropBounds && ImGui::Button("Fit to Scene", ImVec2(-1.0f, 0.0f)))
+                m_OnFitCropBounds();
+
+            if (m_OnApplyCropDelete)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.18f, 0.18f, 0.9f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.75f, 0.24f, 0.24f, 1.0f));
+                if (ImGui::Button("Apply Crop (Delete Clipped)", ImVec2(-1.0f, 0.0f)))
+                    m_OnApplyCropDelete();
+                ImGui::PopStyleColor(2);
+            }
+        }
         ImGui::Spacing();
     }
 
@@ -185,6 +252,55 @@ void InspectorPanel::OnRender()
         const glm::vec3 pos = m_Camera.GetPosition();
         ImGui::Text("X: %.2f  Y: %.2f  Z: %.2f", pos.x, pos.y, pos.z);
         ImGui::TextColored(ThemeColors::TextMuted, "RMB + WASD/QE | Shift Sprint | Scroll Speed");
+
+        if (m_Bookmarks)
+        {
+            ImGui::Spacing();
+            ImGui::Separator();
+            if (ImGui::Button("Add Bookmark", ImVec2(-1.0f, 0.0f)))
+            {
+                CameraBookmark bm;
+                bm.name = "View " + std::to_string(m_Bookmarks->size() + 1);
+                bm.position = m_Camera.GetPosition();
+                bm.yaw = m_Camera.GetYaw();
+                bm.pitch = m_Camera.GetPitch();
+                m_Bookmarks->push_back(std::move(bm));
+                if (m_OnBookmarksChanged)
+                    m_OnBookmarksChanged();
+            }
+
+            size_t removeIdx = m_Bookmarks->size();
+            for (size_t i = 0; i < m_Bookmarks->size(); ++i)
+            {
+                auto& bm = (*m_Bookmarks)[i];
+                ImGui::PushID(static_cast<int>(i));
+                const float btnW = ImGui::GetContentRegionAvail().x - 66.0f;
+                if (ImGui::Button(bm.name.c_str(), ImVec2(btnW > 40.0f ? btnW : 40.0f, 0.0f)))
+                {
+                    if (m_OnSelectBookmark)
+                        m_OnSelectBookmark(bm);
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Upd"))
+                {
+                    bm.position = m_Camera.GetPosition();
+                    bm.yaw = m_Camera.GetYaw();
+                    bm.pitch = m_Camera.GetPitch();
+                    if (m_OnBookmarksChanged)
+                        m_OnBookmarksChanged();
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("X"))
+                    removeIdx = i;
+                ImGui::PopID();
+            }
+            if (removeIdx < m_Bookmarks->size())
+            {
+                m_Bookmarks->erase(m_Bookmarks->begin() + static_cast<ptrdiff_t>(removeIdx));
+                if (m_OnBookmarksChanged)
+                    m_OnBookmarksChanged();
+            }
+        }
     }
 }
 

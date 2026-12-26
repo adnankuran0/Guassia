@@ -127,6 +127,26 @@ bool ProjectFile::Save(const std::string& projectPath, const ProjectData& data, 
         ofs << "render " << data.renderSettings.rotationSpeed << " " << data.renderSettings.modelScale
             << " " << data.renderSettings.gaussianScale << " " << data.renderSettings.shDegree << "\n";
 
+        ofs << "transform "
+            << data.renderSettings.modelPosition.x << " " << data.renderSettings.modelPosition.y << " " << data.renderSettings.modelPosition.z << " "
+            << data.renderSettings.modelRotation.x << " " << data.renderSettings.modelRotation.y << " " << data.renderSettings.modelRotation.z << "\n";
+
+        ofs << "crop " << static_cast<uint32_t>(data.cropSettings.shape) << " "
+            << (data.cropSettings.invert ? 1 : 0) << " "
+            << (data.cropSettings.showWireframe ? 1 : 0) << " "
+            << data.cropSettings.boxMin.x << " " << data.cropSettings.boxMin.y << " " << data.cropSettings.boxMin.z << " "
+            << data.cropSettings.boxMax.x << " " << data.cropSettings.boxMax.y << " " << data.cropSettings.boxMax.z << " "
+            << data.cropSettings.sphereCenter.x << " " << data.cropSettings.sphereCenter.y << " " << data.cropSettings.sphereCenter.z << " "
+            << data.cropSettings.sphereRadius << "\n";
+
+        for (const auto& bm : data.bookmarks)
+        {
+            ofs << "bookmark "
+                << bm.yaw << " " << bm.pitch << " "
+                << bm.position.x << " " << bm.position.y << " " << bm.position.z
+                << " " << bm.name << "\n";
+        }
+
         ofs << "voxel " << data.voxelSettings.voxelSize << " " << data.voxelSettings.minOpacity
             << " " << data.voxelSettings.minScale << " " << data.voxelSettings.maxScale
             << " " << data.voxelSettings.scaleRadiusFactor << " " << data.voxelSettings.minGaussiansPerVoxel << "\n";
@@ -267,6 +287,39 @@ bool ProjectFile::Load(const std::string& projectPath, ProjectData& outData, std
         {
             iss >> outData.renderSettings.rotationSpeed >> outData.renderSettings.modelScale
                 >> outData.renderSettings.gaussianScale >> outData.renderSettings.shDegree;
+        }
+        else if (key == "transform")
+        {
+            iss >> outData.renderSettings.modelPosition.x >> outData.renderSettings.modelPosition.y >> outData.renderSettings.modelPosition.z
+                >> outData.renderSettings.modelRotation.x >> outData.renderSettings.modelRotation.y >> outData.renderSettings.modelRotation.z;
+        }
+        else if (key == "crop")
+        {
+            uint32_t shape = 0;
+            int inv = 0;
+            int wire = 1;
+            if (iss >> shape >> inv >> wire
+                    >> outData.cropSettings.boxMin.x >> outData.cropSettings.boxMin.y >> outData.cropSettings.boxMin.z
+                    >> outData.cropSettings.boxMax.x >> outData.cropSettings.boxMax.y >> outData.cropSettings.boxMax.z
+                    >> outData.cropSettings.sphereCenter.x >> outData.cropSettings.sphereCenter.y >> outData.cropSettings.sphereCenter.z
+                    >> outData.cropSettings.sphereRadius)
+            {
+                if (shape > 2) shape = 0;
+                outData.cropSettings.shape = static_cast<gs::CropShape>(shape);
+                outData.cropSettings.invert = (inv != 0);
+                outData.cropSettings.showWireframe = (wire != 0);
+            }
+        }
+        else if (key == "bookmark")
+        {
+            gs::ui::CameraBookmark bm;
+            if (iss >> bm.yaw >> bm.pitch >> bm.position.x >> bm.position.y >> bm.position.z)
+            {
+                bm.name = ReadRestOfLine(iss);
+                if (bm.name.empty())
+                    bm.name = "View " + std::to_string(outData.bookmarks.size() + 1);
+                outData.bookmarks.push_back(std::move(bm));
+            }
         }
         else if (key == "voxel")
         {

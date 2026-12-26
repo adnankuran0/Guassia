@@ -12,11 +12,16 @@ public:
 	void OnUpdate(float dt, bool allowNavigation = true);
 
 	void FocusOn(const glm::vec3& worldTarget, float desiredDistance = 0.0f);
+	void AnimateTo(const glm::vec3& worldPos, float yaw, float pitch);
 	void ZoomTowardTarget(float scrollDelta);
 	void ClearOrbitTarget();
 	void CancelNavigation();
 	bool HasOrbitTarget() const { return m_HasOrbitTarget; }
 	const glm::vec3& GetOrbitTarget() const { return m_OrbitTarget; }
+	float GetSpeed() const { return m_Speed; }
+	void SetSpeed(float speed) { m_Speed = (speed < 0.1f) ? 0.1f : speed; }
+	float GetSensitivity() const { return m_Sensitivity; }
+	void SetSensitivity(float sens) { m_Sensitivity = (sens < 0.01f) ? 0.01f : sens; }
 
 private:
 	void ScrollCallback(double xoffset, double yoffset);
